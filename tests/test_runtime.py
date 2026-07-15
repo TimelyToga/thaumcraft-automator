@@ -175,3 +175,29 @@ def test_note_swap_parks_cursor_before_next_analysis(
 
     assert events[-1] == ("move", runtime.verification_rest_point(analysis))
     assert [event for event, _ in events] == ["click", "click", "click", "move"]
+
+
+def test_placement_runs_preserve_intervening_spatial_bridge() -> None:
+    aspects = [
+        "praecantatio",
+        "potentia",
+        "praecantatio",
+        "potentia",
+        "potentia",
+        "machina",
+    ]
+    placements = [
+        Placement(Cell(index, 0), aspect)
+        for index, aspect in enumerate(aspects)
+    ]
+
+    runs = runtime.placement_runs(placements)
+
+    assert [(aspect, len(group)) for aspect, group in runs] == [
+        ("praecantatio", 1),
+        ("potentia", 1),
+        ("praecantatio", 1),
+        ("potentia", 2),
+        ("machina", 1),
+    ]
+    assert [placement for _, group in runs for placement in group] == placements

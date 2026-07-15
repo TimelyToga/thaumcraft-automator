@@ -78,6 +78,23 @@ next note. Resume classification also separates the two completed dark notes
 an interrupted batch does not queue completed notes again. The three states are
 preserved under `screenshots/regressions/` and covered by replay tests.
 
+## 2026-07-15: solver order versus global aspect grouping
+
+The resumed batch completed the previously blocked four-root note with nine
+placements, then began the next note. Its solver path contained
+`praecantatio → potentia → praecantatio`; the old executor globally grouped
+both `praecantatio` placements into one drag. The first placement succeeded,
+but the second cell did not yet have its intervening `potentia` spatial bridge.
+GTNH consumed both units (palette count `124 → 122`) while leaving the second
+cell empty, and post-click verification stopped the batch.
+
+Execution now follows solver order exactly and groups only immediately
+consecutive repetitions. This retains efficient multi-click drags without
+moving any aspect ahead of the bridge that makes its cell valid. The completed
+prior note, new-note start, and before/after failure frames are preserved under
+`screenshots/regressions/`; unit and model-backed tests lock both the ordering
+and the observed live evidence.
+
 Run the suite with the downloaded model directory:
 
 ```bash

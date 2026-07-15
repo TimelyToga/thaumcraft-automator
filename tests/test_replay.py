@@ -95,3 +95,26 @@ def test_interrupted_batch_ignores_completed_notes_and_recovers_hidden_palette()
         blocked.warnings,
     )
     assert len(solve(recovered).placements) == 9
+
+
+def test_live_global_group_consumed_disconnected_duplicate() -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    regressions = SCREENSHOTS / "regressions"
+    before = analyze_image(
+        regressions / "live-batch-order-before-praecantatio.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+    after = analyze_image(
+        regressions / "live-batch-order-after-praecantatio.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+    assert before.palette["praecantatio"].count == 124
+    assert after.palette["praecantatio"].count == 122
+
+    from thaumcraft_automator.types import Cell
+
+    assert after.hexes[Cell(1, 1)].kind == "praecantatio"
+    assert after.hexes.get(Cell(2, -1)) is None

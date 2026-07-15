@@ -5,7 +5,6 @@ import math
 import os
 import subprocess
 import time
-from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -289,6 +288,19 @@ def find_output_slot(image: Image.Image, analysis: Analysis) -> int:
     raise AutomationAbort("the bottom inventory row needs one empty final-output slot")
 
 
+def placement_runs(
+    placements: list[Placement],
+) -> list[tuple[str, list[Placement]]]:
+    """Group only adjacent equal aspects without changing solver path order."""
+    runs: list[tuple[str, list[Placement]]] = []
+    for placement in placements:
+        if runs and runs[-1][0] == placement.aspect:
+            runs[-1][1].append(placement)
+        else:
+            runs.append((placement.aspect, [placement]))
+    return runs
+
+
 class LiveRunner:
     def __init__(
         self,
@@ -340,16 +352,20 @@ class LiveRunner:
         plan: ResearchPlan,
     ) -> None:
         self._check_scale(analysis)
-        grouped: dict[str, list[Placement]] = defaultdict(list)
-        for placement in plan.placements:
-            grouped[placement.aspect].append(placement)
+        for aspect, count in plan.used.items():
+            entry = analysis.palette.get(aspect)
+            if entry is None or entry.count < count:
+                raise AutomationAbort(f"trusted palette count changed for {aspect}")
         completed: dict[Cell, str] = {}
         try:
-            for aspect, placements in grouped.items():
+            # Spatial validity is incremental. A later occurrence of the same
+            # aspect may depend on intervening placements, so global grouping
+            # can consume an aspect on a not-yet-connected cell. Consecutive
+            # runs preserve the solver's path while retaining safe multi-click
+            # drags where the path genuinely repeats an aspect.
+            for aspect, placements in placement_runs(plan.placements):
                 self._stable_gui(analysis)
-                entry = analysis.palette.get(aspect)
-                if entry is None or entry.count < len(placements):
-                    raise AutomationAbort(f"trusted palette count changed for {aspect}")
+                entry = analysis.palette[aspect]
                 self.mouse.move(self._point((entry.x, entry.y), image))
                 self.mouse.down()
                 for placement in placements:
