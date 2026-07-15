@@ -13,6 +13,7 @@ from PIL import Image
 
 from .models import default_model_dir
 from .solver import roots_connected, solve
+from .telemetry import RunLog, logged_sleep, measured
 from .types import Analysis, Cell, Placement, ResearchPlan
 from .vision import analyze_image, discover_minecraft, locate_gui
 
@@ -38,17 +39,24 @@ class ScreenGeometry:
 
 
 class MouseController:
-    def __init__(self, cache: Path, delay: float = 0.14):
+    def __init__(
+        self,
+        cache: Path,
+        delay: float = 0.14,
+        log: RunLog | None = None,
+    ):
         self.delay = delay
+        self.log = log
         self.binary = cache / "mousectl"
         source = Path(__file__).with_name("mousectl.swift")
         if not self.binary.exists() or self.binary.stat().st_mtime < source.stat().st_mtime:
             self.binary.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
-                ["xcrun", "swiftc", str(source), "-o", str(self.binary),
-                 "-framework", "ApplicationServices"],
-                check=True,
-            )
+            with measured(self.log, "mouse.compile_helper"):
+                subprocess.run(
+                    ["xcrun", "swiftc", str(source), "-o", str(self.binary),
+                     "-framework", "ApplicationServices"],
+                    check=True,
+                )
         if self._call("trusted") != "yes":
             # AXIsProcessTrustedWithOptions asks macOS to present the standard
             # Accessibility consent UI without blocking on a response.
@@ -68,12 +76,14 @@ class MouseController:
         self.left_down = False
 
     def _call(self, *arguments: object) -> str:
-        result = subprocess.run(
-            [str(self.binary), *(str(argument) for argument in arguments)],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        command = str(arguments[0]) if arguments else "unknown"
+        with measured(self.log, f"mouse.helper.{command}"):
+            result = subprocess.run(
+                [str(self.binary), *(str(argument) for argument in arguments)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
         return result.stdout.strip()
 
     def position(self) -> tuple[float, float]:
@@ -96,7 +106,7 @@ class MouseController:
         self.guard(expected=self.expected is not None)
         self._call("drag" if self.left_down else "move", *point)
         self.expected = point
-        time.sleep(self.delay)
+        logged_sleep(self.log, "delay.mouse", self.delay, action="move")
 
     def down(self) -> None:
         if self.expected is None:
@@ -104,28 +114,28 @@ class MouseController:
         self.guard()
         self._call("down", *self.expected)
         self.left_down = True
-        time.sleep(self.delay)
+        logged_sleep(self.log, "delay.mouse", self.delay, action="down")
 
     def up(self) -> None:
         point = self.position() if self.expected is None else self.expected
         self._call("up", *point)
         self.left_down = False
         self.expected = point
-        time.sleep(self.delay)
+        logged_sleep(self.log, "delay.mouse", self.delay, action="up")
 
     def right(self) -> None:
         if self.expected is None or not self.left_down:
             raise AutomationAbort("right-click placement requires an active left drag")
         self.guard()
         self._call("right", *self.expected)
-        time.sleep(self.delay)
+        logged_sleep(self.log, "delay.mouse", self.delay, action="right")
 
     def click(self, point: tuple[float, float]) -> None:
         self.move(point)
         self.guard()
         self._call("click", *point)
         self.expected = point
-        time.sleep(self.delay)
+        logged_sleep(self.log, "delay.mouse", self.delay, action="click")
 
     def emergency_release(self) -> None:
         if self.left_down:
@@ -175,10 +185,13 @@ def capture_main(
     delay: float = 0.0,
     *,
     announce_permission: bool = True,
+    log: RunLog | None = None,
 ) -> Path:
     if announce_permission:
         print("Checking macOS Screen Recording permission...", flush=True)
-    if not screen_recording_allowed():
+    with measured(log, "permission.screen_recording"):
+        recording_allowed = screen_recording_allowed()
+    if not recording_allowed:
         terminal = _terminal_name()
         raise AutomationAbort(
             "macOS Screen Recording permission is missing. A denied capture shows "
@@ -192,14 +205,15 @@ def capture_main(
             "park the cursor outside its GUI now...",
             flush=True,
         )
-        time.sleep(delay)
+        logged_sleep(log, "delay.initial_focus", delay)
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
-        subprocess.run(
-            ["screencapture", "-x", "-m", str(output)],
-            check=True,
-            timeout=15,
-        )
+        with measured(log, "capture.screencapture", path=output):
+            subprocess.run(
+                ["screencapture", "-x", "-m", str(output)],
+                check=True,
+                timeout=15,
+            )
     except subprocess.TimeoutExpired as error:
         raise AutomationAbort("macOS screencapture did not finish within 15 seconds") from error
     return output
@@ -309,21 +323,38 @@ class LiveRunner:
         cache: Path = Path(".cache/live"),
         delay: float = 0.14,
         allow_other_scale: bool = False,
+        log: RunLog | None = None,
+        capture_dir: Path | None = None,
     ):
         self.minecraft = discover_minecraft(minecraft)
         self.model_dir = model_dir or default_model_dir()
         self.cache = cache.resolve()
-        self.mouse = MouseController(self.cache, delay)
+        self.log = log
+        self.capture_dir = (
+            capture_dir.resolve() if capture_dir is not None else self.cache
+        )
+        self.mouse = MouseController(self.cache, delay, log)
         self.allow_other_scale = allow_other_scale
         self.capture_number = 0
 
     def capture(self) -> tuple[Path, Image.Image]:
         self.capture_number += 1
         path = capture_main(
-            self.cache / f"capture-{self.capture_number:03d}.png",
+            self.capture_dir / f"capture-{self.capture_number:03d}.png",
             announce_permission=False,
+            log=self.log,
         )
-        return path, Image.open(path).convert("RGB")
+        with measured(self.log, "capture.decode", path=path):
+            image = Image.open(path).convert("RGB")
+        if self.log is not None:
+            self.log.event(
+                "capture.saved",
+                number=self.capture_number,
+                path=path,
+                width=image.width,
+                height=image.height,
+            )
+        return path, image
 
     def _point(self, pixel: tuple[float, float], image: Image.Image) -> tuple[float, float]:
         return self.mouse.screen.to_points(*pixel, image.size)
@@ -337,9 +368,13 @@ class LiveRunner:
 
     def _stable_gui(self, expected: Analysis) -> None:
         _, image = self.capture()
-        current = locate_gui(
-            image, self.minecraft, scales=(expected.gui.scale,), minimum_confidence=0.985
-        )
+        with measured(self.log, "vision.locate_gui"):
+            current = locate_gui(
+                image,
+                self.minecraft,
+                scales=(expected.gui.scale,),
+                minimum_confidence=0.985,
+            )
         if current.scale != expected.gui.scale or math.dist(
             (current.x, current.y), (expected.gui.x, expected.gui.y)
         ) > 3:
@@ -363,7 +398,20 @@ class LiveRunner:
             # can consume an aspect on a not-yet-connected cell. Consecutive
             # runs preserve the solver's path while retaining safe multi-click
             # drags where the path genuinely repeats an aspect.
-            for aspect, placements in placement_runs(plan.placements):
+            for run_index, (aspect, placements) in enumerate(
+                placement_runs(plan.placements), start=1
+            ):
+                run_started = time.perf_counter()
+                if self.log is not None:
+                    self.log.event(
+                        "placement_run.started",
+                        run=run_index,
+                        aspect=aspect,
+                        placements=len(placements),
+                        cells=[{"q": item.cell.q, "r": item.cell.r} for item in placements],
+                        palette_count_before=analysis.palette[aspect].count,
+                        planned_total_for_aspect=plan.used[aspect],
+                    )
                 self._stable_gui(analysis)
                 entry = analysis.palette[aspect]
                 self.mouse.move(self._point((entry.x, entry.y), image))
@@ -378,21 +426,112 @@ class LiveRunner:
                 # just placed, so park on the empty parchment margin before the
                 # verification screenshot.
                 self.mouse.move(self._point(verification_rest_point(analysis), image))
-                time.sleep(0.35)
+                logged_sleep(self.log, "delay.hover_settle", 0.35, aspect=aspect)
 
-                verify_path, verify_image = self.capture()
-                verified = analyze_image(verify_path, self.minecraft, self.model_dir)
+                verified: Analysis | None = None
+                mismatches: list[tuple[Placement, str]] = []
+                attempt = 0
+                for attempt in range(1, 4):
+                    if attempt > 1:
+                        # A freshly placed icon can be captured during its
+                        # animation, where even the correct class has no usable
+                        # model prediction. Waiting and recapturing is safe;
+                        # never repeat the input event on ambiguous evidence.
+                        logged_sleep(
+                            self.log,
+                            "delay.verification_retry",
+                            0.25,
+                            aspect=aspect,
+                            attempt=attempt,
+                        )
+                    verify_path, _ = self.capture()
+                    with measured(
+                        self.log,
+                        "vision.full_analysis",
+                        purpose="placement_verification",
+                        aspect=aspect,
+                        attempt=attempt,
+                    ):
+                        verified = analyze_image(
+                            verify_path, self.minecraft, self.model_dir
+                        )
+                    mismatches = []
+                    for placement in placements:
+                        item = verified.hexes.get(placement.cell)
+                        if (
+                            item is None
+                            or item.kind != placement.aspect
+                            or item.confidence < 0.70
+                        ):
+                            observed = "None" if item is None else (
+                                f"{item.kind} at confidence {item.confidence:.3f}"
+                            )
+                            mismatches.append((placement, observed))
+                    if not mismatches:
+                        break
+                    if self.log is not None and attempt < 3:
+                        self.log.event(
+                            "placement_run.retrying_verification",
+                            run=run_index,
+                            aspect=aspect,
+                            attempt=attempt,
+                            mismatches=[
+                                {
+                                    "cell": {
+                                        "q": item.cell.q,
+                                        "r": item.cell.r,
+                                    },
+                                    "expected": item.aspect,
+                                    "observed": observed,
+                                }
+                                for item, observed in mismatches
+                            ],
+                        )
+                if mismatches:
+                    placement, observed = mismatches[0]
+                    if self.log is not None:
+                        self.log.event(
+                            "placement_run.failed",
+                            run=run_index,
+                            aspect=aspect,
+                            attempts=attempt,
+                            cell={"q": placement.cell.q, "r": placement.cell.r},
+                            expected=placement.aspect,
+                            observed=observed,
+                            duration_seconds=round(
+                                time.perf_counter() - run_started, 6
+                            ),
+                        )
+                    raise AutomationAbort(
+                        f"post-click verification failed after {attempt} captures "
+                        f"at {placement.cell}: expected {placement.aspect}, "
+                        f"saw {observed}"
+                    )
+                assert verified is not None
                 for placement in placements:
-                    item = verified.hexes.get(placement.cell)
-                    if item is None or item.kind != placement.aspect or item.confidence < 0.70:
-                        observed = "None" if item is None else (
-                            f"{item.kind} at confidence {item.confidence:.3f}"
-                        )
-                        raise AutomationAbort(
-                            f"post-click verification failed at {placement.cell}: "
-                            f"expected {placement.aspect}, saw {observed}"
-                        )
                     completed[placement.cell] = placement.aspect
+                if self.log is not None:
+                    after_entry = verified.palette.get(aspect)
+                    self.log.event(
+                        "placement_run.verified",
+                        run=run_index,
+                        aspect=aspect,
+                        placements=len(placements),
+                        verification_attempts=attempt,
+                        duration_seconds=round(
+                            time.perf_counter() - run_started, 6
+                        ),
+                        palette_count_before=entry.count,
+                        palette_count_after=(
+                            None if after_entry is None else after_entry.count
+                        ),
+                        confidence_by_cell={
+                            f"{item.cell.q},{item.cell.r}": verified.hexes[
+                                item.cell
+                            ].confidence
+                            for item in placements
+                        },
+                    )
             final_assignment = dict(analysis.roots) | completed
             if not roots_connected(set(analysis.roots), final_assignment):
                 raise AutomationAbort("post-click graph verification did not connect every original root")
@@ -416,7 +555,9 @@ class LiveRunner:
         # tooltip across the aspect palette. Clear it before analyzing the next
         # note, just as placement verification clears hex hover overlays.
         self.mouse.move(self._point(verification_rest_point(analysis), image))
-        time.sleep(0.75)
+        logged_sleep(self.log, "delay.swap_settle", 0.75, source_slot=source_slot)
+        if self.log is not None:
+            self.log.event("note.swapped", source_slot=source_slot)
 
     def move_final_to_output(
         self,
@@ -429,32 +570,92 @@ class LiveRunner:
 
     def execute_batch(self, max_notes: int = 19) -> int:
         first_path, first_image = self.capture()
-        analysis = analyze_image(first_path, self.minecraft, self.model_dir)
+        with measured(
+            self.log,
+            "vision.full_analysis",
+            purpose="batch_initial",
+        ):
+            analysis = analyze_image(first_path, self.minecraft, self.model_dir)
         self._check_scale(analysis)
-        sources = find_pending_notes(first_image, analysis)[:max(0, max_notes - 1)]
-        output_slot = find_output_slot(first_image, analysis)
+        with measured(self.log, "inventory.classify"):
+            pending, completed = classify_input_notes(first_image, analysis)
+            sources = pending[:max(0, max_notes - 1)]
+            output_slot = find_output_slot(first_image, analysis)
         total = 1 + len(sources)
+        if self.log is not None:
+            self.log.event(
+                "batch.started",
+                notes=total,
+                pending_slots=sources,
+                completed_slots=completed,
+                output_slot=output_slot,
+                roots=len(analysis.roots),
+                palette_counts={
+                    aspect: entry.count
+                    for aspect, entry in sorted(analysis.palette.items())
+                },
+            )
         print(
             f"About to solve {total} note(s). Move the mouse to any screen corner "
             "to stop between actions. Starting in 3 seconds...",
             flush=True,
         )
-        time.sleep(3)
+        logged_sleep(self.log, "delay.execution_start", 3.0)
         current_image = first_image
         current_analysis = analysis
         for index in range(total):
-            current_plan = solve(current_analysis)
+            note_number = index + 1
+            note_started = time.perf_counter()
+            with measured(self.log, "solver", note=note_number):
+                current_plan = solve(current_analysis)
             print(
-                f"note {index + 1}/{total}: {len(current_plan.placements)} placements",
+                f"note {note_number}/{total}: {len(current_plan.placements)} placements",
                 flush=True,
             )
+            if self.log is not None:
+                self.log.event(
+                    "note.started",
+                    note=note_number,
+                    total_notes=total,
+                    roots=len(current_analysis.roots),
+                    placements=len(current_plan.placements),
+                    used=current_plan.used,
+                    palette_before={
+                        aspect: current_analysis.palette[aspect].count
+                        for aspect in sorted(current_plan.used)
+                    },
+                )
             self.execute_current(current_image, current_analysis, current_plan)
+            if self.log is not None:
+                self.log.event(
+                    "note.completed",
+                    note=note_number,
+                    placements=len(current_plan.placements),
+                    used=current_plan.used,
+                    duration_seconds=round(
+                        time.perf_counter() - note_started, 6
+                    ),
+                    estimated_remaining={
+                        aspect: current_analysis.palette[aspect].count - count
+                        for aspect, count in sorted(current_plan.used.items())
+                    },
+                )
             if index < len(sources):
                 self.swap_completed_for_next(
                     current_image, current_analysis, sources[index]
                 )
                 next_path, current_image = self.capture()
-                current_analysis = analyze_image(next_path, self.minecraft, self.model_dir)
+                with measured(
+                    self.log,
+                    "vision.full_analysis",
+                    purpose="next_note",
+                    note=note_number + 1,
+                ):
+                    current_analysis = analyze_image(
+                        next_path, self.minecraft, self.model_dir
+                    )
             else:
                 self.move_final_to_output(current_image, current_analysis, output_slot)
+                if self.log is not None:
+                    self.log.event("batch.final_note_stored", output_slot=output_slot)
         return total

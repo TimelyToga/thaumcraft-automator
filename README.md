@@ -41,6 +41,21 @@ the Java/Minecraft window; the tool detects that condition before analysis.
 This writes `artifacts/live/preview-overlay.png` and `preview.json`. Confirm the
 roots, numbered magenta placements, and aspect names before enabling input.
 
+Every `run` also creates a unique directory under `artifacts/runs/` containing:
+
+- append-only `events.jsonl` with timestamps for every measured phase
+- `summary.json` and a human-readable `timings.txt`
+- the initial preview, overlay, and JSON
+- every guarded execution screenshot under `captures/`
+
+The log separates screen capture, model inference, solving, native mouse-helper
+calls, intentional safety/settle delays, note swaps, retries, and totals. Each
+note records detected aspect counts, planned consumption, and estimated
+remaining counts. A failed run writes its summary before returning the error.
+Because every verification frame is retained, a large batch can use several
+hundred MiB; `timings.txt` reports the run's artifact size, and old ignored
+directories under `artifacts/runs/` may be deleted whenever no longer useful.
+
 ## Inventory setup and batch mode
 
 Thaumcraft Research Tweaks has two distinct scribing-tool requirements:
@@ -112,7 +127,7 @@ If auto-discovery selects the wrong retained Prism instance, add
 - GUI scales 2, 3, and 4; scale 3 receives the strictest live support
 - thirteen supplied/live screenshots across 1040×859, 1155×1034, 2116×1210,
   3440×1440, and 3552×1527
-- seven additional guarded-batch state captures under `screenshots/regressions/`
+- eleven additional guarded-batch state captures under `screenshots/regressions/`
 
 See [docs/DESIGN.md](docs/DESIGN.md) and
 [experiments/README.md](experiments/README.md) for the architecture, evidence,

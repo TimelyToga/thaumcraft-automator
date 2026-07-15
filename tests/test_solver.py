@@ -42,3 +42,17 @@ def test_solver_connects_spatial_and_aspect_graphs() -> None:
 def test_solver_fails_instead_of_inventing_an_unavailable_aspect() -> None:
     with pytest.raises(SolverError, match="no valid"):
         solve(synthetic_analysis(include_iter=False))
+
+
+def test_solver_prefers_actual_abundance_after_minimum_path_length() -> None:
+    analysis = synthetic_analysis()
+    analysis.palette = {
+        "motus": PaletteEntry("motus", 25, 0.99, 0, 0, "left", 0, 0),
+        "iter": PaletteEntry("iter", 25, 0.99, 0, 0, "left", 0, 1),
+        "arbor": PaletteEntry("arbor", 500, 0.99, 0, 0, "left", 0, 2),
+        "herba": PaletteEntry("herba", 500, 0.99, 0, 0, "left", 0, 3),
+    }
+
+    plan = solve(analysis)
+
+    assert [placement.aspect for placement in plan.placements] == ["arbor", "herba"]

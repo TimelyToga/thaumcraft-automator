@@ -118,3 +118,27 @@ def test_live_global_group_consumed_disconnected_duplicate() -> None:
 
     assert after.hexes[Cell(1, 1)].kind == "praecantatio"
     assert after.hexes.get(Cell(2, -1)) is None
+
+
+def test_transient_telum_frame_is_not_accepted_as_verified() -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    regressions = SCREENSHOTS / "regressions"
+    before = analyze_image(
+        regressions / "live-batch-before-transient-telum.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+    transient = analyze_image(
+        regressions / "live-batch-transient-telum.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+
+    from thaumcraft_automator.types import Cell
+
+    assert before.palette["telum"].count == 22
+    assert transient.palette["telum"].count == 21
+    assert transient.hexes.get(Cell(-3, 1)) is None
+    assert before.hexes[Cell(4, -3)].kind == "vacuos"
+    assert transient.hexes.get(Cell(4, -3)) is None

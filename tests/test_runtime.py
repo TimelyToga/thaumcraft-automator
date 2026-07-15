@@ -128,6 +128,7 @@ def test_execute_current_parks_cursor_before_verification(
     runner.minecraft = tmp_path
     runner.model_dir = tmp_path
     runner.allow_other_scale = False
+    runner.log = None
     runner._stable_gui = lambda expected: events.append(("stable",))
     runner._point = lambda pixel, source: pixel
 
@@ -146,6 +147,71 @@ def test_execute_current_parks_cursor_before_verification(
     capture_index = events.index(("capture",))
     assert events[capture_index - 1] == ("move", rest)
     assert rest != (analysis.hexes[cells[-1]].x, analysis.hexes[cells[-1]].y)
+
+
+def test_execute_current_recaptures_without_reclicking_transient_icon(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[str] = []
+
+    class FakeMouse:
+        def move(self, point: tuple[float, float]) -> None:
+            events.append("move")
+
+        def down(self) -> None:
+            events.append("down")
+
+        def right(self) -> None:
+            events.append("right")
+
+        def up(self) -> None:
+            events.append("up")
+
+        def emergency_release(self) -> None:
+            events.append("release")
+
+    cell = Cell(-3, 1)
+    gui = GuiLocation(100, 200, 3, 0.999, 388, 305)
+    palette = {
+        "telum": PaletteEntry("telum", 21, 0.99, 150, 250, "right", 3, 6)
+    }
+    before = Analysis(
+        tmp_path / "before.png",
+        gui,
+        {cell: DetectedHex(cell, "free_hex", 0.99, 500, 600)},
+        palette,
+    )
+    transient = Analysis(tmp_path / "transient.png", gui, {}, palette)
+    settled = Analysis(
+        tmp_path / "settled.png",
+        gui,
+        {cell: DetectedHex(cell, "telum", 0.98, 500, 600)},
+        palette,
+    )
+    plan = ResearchPlan([Placement(cell, "telum")], {"telum": 1}, 1)
+    image = Image.new("RGB", (1200, 900))
+    runner = object.__new__(runtime.LiveRunner)
+    runner.mouse = FakeMouse()
+    runner.minecraft = tmp_path
+    runner.model_dir = tmp_path
+    runner.allow_other_scale = False
+    runner.log = None
+    runner._stable_gui = lambda expected: None
+    runner._point = lambda pixel, source: pixel
+    captures = iter(
+        [(tmp_path / "transient.png", image), (tmp_path / "settled.png", image)]
+    )
+    runner.capture = lambda: next(captures)
+    analyses = iter([transient, settled])
+    monkeypatch.setattr(runtime, "analyze_image", lambda *args, **kwargs: next(analyses))
+    monkeypatch.setattr(runtime, "roots_connected", lambda *args, **kwargs: True)
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
+
+    runner.execute_current(image, before, plan)
+
+    assert events.count("right") == 1
+    assert events.count("down") == 1
+    assert events.count("up") == 1
 
 
 def test_note_swap_parks_cursor_before_next_analysis(
@@ -168,6 +234,7 @@ def test_note_swap_parks_cursor_before_next_analysis(
     )
     runner = object.__new__(runtime.LiveRunner)
     runner.mouse = FakeMouse()
+    runner.log = None
     runner._point = lambda pixel, source: pixel
     monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
 

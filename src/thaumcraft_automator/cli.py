@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+import time
 from pathlib import Path
 
 from PIL import Image
@@ -10,6 +12,7 @@ from PIL import Image
 from .models import default_model_dir, install_models
 from .runtime import AutomationAbort, LiveRunner, capture_main, classify_input_notes
 from .solver import SolverError, solve
+from .telemetry import RunLog, logged_sleep
 from .vision import VisionError, analyze_image, discover_minecraft, draw_overlay
 
 
@@ -70,6 +73,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--allow-other-scale", action="store_true")
     run.add_argument("--artifacts", type=_path, default=Path("artifacts/live"))
+    run.add_argument(
+        "--run-log-root",
+        type=_path,
+        default=Path("artifacts/runs"),
+        help="directory for durable JSONL timing logs and verification captures",
+    )
     return parser
 
 
@@ -144,22 +153,31 @@ def command_replay(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
-def command_run(args: argparse.Namespace) -> int:
+def _command_run(args: argparse.Namespace, log: RunLog) -> int:
     print("Finding the GTNH instance...", flush=True)
-    minecraft = discover_minecraft(args.instance)
+    with log.measure("instance.discovery"):
+        minecraft = discover_minecraft(args.instance)
     args.artifacts.mkdir(parents=True, exist_ok=True)
     # Avoid leaving a stale overlay or wallpaper capture that appears to belong
     # to a failed run.
     for generated in ("preview.png", "preview-overlay.png", "preview.json"):
         (args.artifacts / generated).unlink(missing_ok=True)
-    capture = capture_main(args.artifacts / "preview.png", args.capture_delay)
+    capture = capture_main(
+        args.artifacts / "preview.png",
+        args.capture_delay,
+        log=log,
+    )
     print("Analyzing the captured research table...", flush=True)
-    analysis = analyze_image(capture, minecraft, args.model_dir)
+    with log.measure("vision.full_analysis", purpose="preview"):
+        analysis = analyze_image(capture, minecraft, args.model_dir)
     print("Generating a research solution...", flush=True)
-    plan = solve(analysis)
-    draw_overlay(capture, analysis, args.artifacts / "preview-overlay.png", plan)
-    with Image.open(capture) as opened:
-        pending, completed = classify_input_notes(opened.convert("RGB"), analysis)
+    with log.measure("solver", note="preview"):
+        plan = solve(analysis)
+    with log.measure("overlay.render"):
+        draw_overlay(capture, analysis, args.artifacts / "preview-overlay.png", plan)
+    with log.measure("inventory.classify", purpose="preview"):
+        with Image.open(capture) as opened:
+            pending, completed = classify_input_notes(opened.convert("RGB"), analysis)
     preview = {
         "analysis": analysis.to_dict(),
         "plan": plan.to_dict(),
@@ -167,7 +185,30 @@ def command_run(args: argparse.Namespace) -> int:
         "completed_note_slots": completed,
         "batch_note_count": 1 + len(pending),
     }
-    (args.artifacts / "preview.json").write_text(json.dumps(preview, indent=2) + "\n")
+    with log.measure("artifacts.write_preview"):
+        (args.artifacts / "preview.json").write_text(
+            json.dumps(preview, indent=2) + "\n"
+        )
+        initial = log.directory / "initial"
+        initial.mkdir(parents=True, exist_ok=True)
+        for filename in ("preview.png", "preview-overlay.png", "preview.json"):
+            shutil.copy2(args.artifacts / filename, initial / filename)
+    log.event(
+        "preview.ready",
+        scale=analysis.gui.scale,
+        roots=len(analysis.roots),
+        placements=len(plan.placements),
+        pending_slots=pending,
+        completed_slots=completed,
+        used=plan.used,
+        palette_before={
+            aspect: analysis.palette[aspect].count for aspect in sorted(plan.used)
+        },
+        estimated_remaining={
+            aspect: analysis.palette[aspect].count - count
+            for aspect, count in sorted(plan.used.items())
+        },
+    )
     print(
         f"preview: scale={analysis.gui.scale}, roots={len(analysis.roots)}, "
         f"placements={len(plan.placements)}, pending={len(pending)}, "
@@ -181,6 +222,8 @@ def command_run(args: argparse.Namespace) -> int:
     runner = LiveRunner(
         minecraft, args.model_dir, Path(".cache/live"), args.delay,
         args.allow_other_scale,
+        log=log,
+        capture_dir=log.directory / "captures",
     )
     if args.current_only:
         print(
@@ -188,14 +231,61 @@ def command_run(args: argparse.Namespace) -> int:
             "to stop between actions. Starting in 3 seconds...",
             flush=True,
         )
-        import time
-        time.sleep(3)
-        runner.execute_current(Image.open(capture).convert("RGB"), analysis, plan)
+        logged_sleep(log, "delay.execution_start", 3.0)
+        note_started = time.perf_counter()
+        log.event(
+            "note.started",
+            note=1,
+            total_notes=1,
+            roots=len(analysis.roots),
+            placements=len(plan.placements),
+            used=plan.used,
+        )
+        with Image.open(capture) as opened:
+            runner.execute_current(opened.convert("RGB"), analysis, plan)
+        log.event(
+            "note.completed",
+            note=1,
+            placements=len(plan.placements),
+            used=plan.used,
+            duration_seconds=round(time.perf_counter() - note_started, 6),
+        )
         print("current note completed and left in the table")
     else:
         count = runner.execute_batch(args.max_notes)
         print(f"completed {count} notes; completed notes remain in inventory")
     return 0
+
+
+def command_run(args: argparse.Namespace) -> int:
+    log = RunLog(
+        args.run_log_root,
+        {
+            "execute": args.execute,
+            "current_only": args.current_only,
+            "max_notes": args.max_notes,
+            "mouse_delay_seconds": args.delay,
+            "initial_capture_delay_seconds": args.capture_delay,
+            "allow_other_scale": args.allow_other_scale,
+            "artifacts": args.artifacts,
+            "model_dir": args.model_dir,
+            "instance": args.instance,
+        },
+    )
+    print(f"run log: {log.directory}", flush=True)
+    try:
+        result = _command_run(args, log)
+    except Exception as error:
+        log.finish(
+            "failed",
+            error=str(error),
+            error_type=type(error).__name__,
+        )
+        print(f"timings: {log.text_path}", file=sys.stderr, flush=True)
+        raise
+    log.finish("completed", execute=args.execute)
+    print(f"timings: {log.text_path}", flush=True)
+    return result
 
 
 COMMANDS = {

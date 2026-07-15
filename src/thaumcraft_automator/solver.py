@@ -16,7 +16,8 @@ def _components(assignment: dict[Cell, str]) -> list[set[Cell]]:
     unseen = set(assignment)
     result: list[set[Cell]] = []
     while unseen:
-        first = unseen.pop()
+        first = min(unseen)
+        unseen.remove(first)
         component = {first}
         queue = deque([first])
         while queue:
@@ -45,21 +46,22 @@ def _bridge(
     assignment: dict[Cell, str],
     free: set[Cell],
     available: dict[str, int],
-) -> tuple[float, list[Placement]] | None:
+) -> tuple[tuple[int, float], list[Placement]] | None:
     usable_aspects = {name for name, count in available.items() if count > 0}
     serial = itertools.count()
-    heap: list[tuple[float, int, Cell, str]] = []
-    distance: dict[tuple[Cell, str], float] = {}
+    heap: list[tuple[int, float, int, Cell, str]] = []
+    distance: dict[tuple[Cell, str], tuple[int, float]] = {}
     parent: dict[tuple[Cell, str], tuple[Cell, str] | None] = {}
-    for cell in source:
+    for cell in sorted(source):
         state = (cell, assignment[cell])
-        distance[state] = 0.0
+        distance[state] = (0, 0.0)
         parent[state] = None
-        heapq.heappush(heap, (0.0, next(serial), *state))
+        heapq.heappush(heap, (0, 0.0, next(serial), *state))
 
     while heap:
-        cost, _, cell, aspect = heapq.heappop(heap)
+        steps, scarcity, _, cell, aspect = heapq.heappop(heap)
         state = (cell, aspect)
+        cost = (steps, scarcity)
         if cost != distance.get(state):
             continue
         for neighbor in cell.neighbors():
@@ -78,17 +80,25 @@ def _bridge(
                 continue
             if neighbor not in free:
                 continue
-            for next_aspect in RELATIONS.get(aspect, set()) & usable_aspects:
+            for next_aspect in sorted(
+                RELATIONS.get(aspect, set()) & usable_aspects
+            ):
                 next_state = (neighbor, next_aspect)
-                # Prefer abundant aspects while making number of placed hexes
-                # overwhelmingly dominant in the objective.
-                next_cost = cost + 1.0 + 0.2 / min(available[next_aspect], 20)
-                if next_cost >= distance.get(next_state, float("inf")):
+                # Path length is lexicographically absolute. Among equal-length
+                # paths, minimize consumption pressure using the actual trusted
+                # count; unlike the old capped scalar, 500 is preferable to 25.
+                next_cost = (
+                    steps + 1,
+                    scarcity + 1.0 / available[next_aspect],
+                )
+                if next_cost >= distance.get(
+                    next_state, (2**31 - 1, float("inf"))
+                ):
                     continue
                 distance[next_state] = next_cost
                 parent[next_state] = state
                 heapq.heappush(
-                    heap, (next_cost, next(serial), neighbor, next_aspect)
+                    heap, (*next_cost, next(serial), neighbor, next_aspect)
                 )
     return None
 
@@ -112,7 +122,7 @@ def solve(analysis: Analysis) -> ResearchPlan:
         root_components = [component for component in components if component & root_cells]
         if len(root_components) == 1 and root_cells <= root_components[0]:
             break
-        best: tuple[float, list[Placement]] | None = None
+        best: tuple[tuple[int, float], list[Placement]] | None = None
         for index, source in enumerate(root_components):
             for target in root_components[index + 1:]:
                 candidate = _bridge(source, target, assignment, free, remaining)
@@ -143,4 +153,3 @@ def solve(analysis: Analysis) -> ResearchPlan:
         raise SolverError("solver stopped without connecting every root")
     used = dict(Counter(item.aspect for item in placements))
     return ResearchPlan(placements, used, len(root_cells))
-

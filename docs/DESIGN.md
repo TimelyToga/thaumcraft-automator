@@ -22,9 +22,11 @@ exactly.
 6. Solve on the product of the spatial hex graph and the Thaumcraft aspect
    relationship graph. A bridge may advance only to an adjacent free hex and a
    directly related aspect that is present in the palette.
-7. Group placements by aspect. Start a left drag on the panel cell and use the
-   Research Tweaks right-click-while-dragging operation on each target hex.
-8. Recapture and verify each group before continuing.
+7. Preserve solver order, grouping only immediately consecutive equal aspects.
+   Start a left drag on the panel cell and use the Research Tweaks
+   right-click-while-dragging operation on each target hex in that run.
+8. Recapture and verify each run before continuing. Ambiguous animation frames
+   may be recaptured, but the input event is never repeated.
 
 The exact GUI behavior and layout are grounded in the
 [`GTNewHorizons/thaumcraft-research-tweaks`](https://github.com/GTNewHorizons/thaumcraft-research-tweaks)
@@ -60,9 +62,12 @@ into the target component must also satisfy that edge. The cheapest bridge is
 committed, detected counts are decremented, and components are recomputed until
 all original roots share a valid path.
 
-The objective overwhelmingly minimizes placed hexes with a small preference
-for abundant aspects. If trusted detections cannot produce a route, the solver
-fails instead of falling back to weak icon classifications.
+The objective lexicographically minimizes placed hexes first, then minimizes
+the sum of `1 / detected_count` across equal-length paths. This makes the real
+palette counts a strict secondary preference: it will never add a hex merely
+to conserve an aspect, but it prefers 500 available units over 25 when both
+routes require the same number of placements. If trusted detections cannot
+produce a route, the solver fails instead of using weak icon classifications.
 
 This is a greedy Steiner approximation, not a globally minimal proof. It is
 small, deterministic, count-aware at bridge boundaries, and solved all supplied
@@ -88,17 +93,12 @@ table landmark disappears and hotbar/inventory state becomes a separate vision
 and input problem. Keeping that boundary explicit is safer than trying to
 reopen the table by a remembered world coordinate.
 
-## Remaining live validation
+## Durable run evidence
 
-Offline evidence covers model output, geometry, solver paths, scales, window
-sizes, dark/partially rendered surrounding GUI pixels, and dependency/model
-validation. A human still needs to validate the first actual drag sequence,
-macOS point/pixel mapping on the play display, and the completed-note swap in a
-disposable world. The recommended progression is:
-
-1. `run` and inspect the overlay.
-2. `run --execute --current-only` on one disposable note.
-3. Confirm the note completes and aspect counts changed as expected.
-4. Put one pending note in inventory slot 0 and test batch mode.
-5. Only then load a full batch.
-
+Each live run has an append-only JSONL event stream plus JSON/text summaries.
+Leaf timings distinguish screen capture, image decoding, full ONNX analysis,
+GUI-only stability checks, solver time, native mouse-helper calls, and every
+intentional delay. Per-note and per-placement-run records add the plan, aspect
+counts, verification attempts, and outcomes. Execution frames are retained in
+the same ignored artifact directory, allowing a later optimization to be based
+on measured bottlenecks without weakening the fail-closed checks.

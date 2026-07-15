@@ -95,6 +95,35 @@ prior note, new-note start, and before/after failure frames are preserved under
 `screenshots/regressions/`; unit and model-backed tests lock both the ordering
 and the observed live evidence.
 
+## 2026-07-15: transient placement animation
+
+A larger batch completed its first 17-aspect note, then stopped on `telum` in
+the next note. The palette count fell from 22 to 21 and the target visibly
+contained an early red/green placement animation, but the detector produced no
+`telum` prediction even at confidence `0.10`. An unrelated previously verified
+`vacuos` also disappeared from field detections in the same frame, confirming
+that the snapshot was transient rather than evidence of a wrong click.
+
+Verification now retries up to two additional screenshots after a short settle
+delay. Retries never send another placement input and must still observe the
+exact aspect in the exact cell at confidence `0.70` or higher. The completed
+prior note, next-note start, and before/transient frames are preserved under
+`screenshots/regressions/`.
+
+## 2026-07-15: count-aware routing and run telemetry
+
+Palette digit detections already supplied exact trusted counts, but the old
+secondary solver cost capped abundance at 20. Routing is now lexicographic:
+minimum placements remain absolute, then equal-length routes minimize summed
+`1 / count`, so high-stock aspects are preferred without taking longer paths.
+
+Every live invocation now creates `artifacts/runs/<run-id>/` with append-only
+JSONL events, retained captures, initial preview artifacts, a machine-readable
+summary, and a human timing table. It records actual palette counts, planned
+usage, estimated remaining counts, verification attempts, note durations,
+model inference, screen capture, solver time, native input calls, and deliberate
+delays. This makes future speed changes evidence-driven rather than speculative.
+
 Run the suite with the downloaded model directory:
 
 ```bash
