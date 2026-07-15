@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from .autolabel import build_action_dataset
 from .models import default_model_dir, install_models
 from .runtime import (
     AutomationAbort,
@@ -77,6 +78,20 @@ def build_parser() -> argparse.ArgumentParser:
     _context(replay)
     replay.add_argument("screenshots", type=_path)
     replay.add_argument("--artifacts", type=_path, default=Path("artifacts/replay"))
+
+    dataset = commands.add_parser(
+        "build-dataset",
+        help="crop privacy-safe action-labeled training pairs from live run logs",
+    )
+    dataset.add_argument("--instance", type=_path)
+    dataset.add_argument("--runs", type=_path, default=Path("artifacts/runs"))
+    dataset.add_argument(
+        "--output",
+        type=_path,
+        default=Path("artifacts/datasets/live-actions"),
+    )
+    dataset.add_argument("--context-size", type=int, default=48)
+    dataset.add_argument("--output-pixels", type=int, default=192)
 
     run = commands.add_parser(
         "run", help="capture the main display; preview unless --execute is supplied"
@@ -183,6 +198,18 @@ def command_replay(args: argparse.Namespace) -> int:
     report.write_text(json.dumps(results, indent=2) + "\n")
     print(f"report: {report}")
     return 1 if failures else 0
+
+
+def command_build_dataset(args: argparse.Namespace) -> int:
+    summary = build_action_dataset(
+        args.runs,
+        args.output,
+        minecraft=args.instance,
+        context_logical_size=args.context_size,
+        output_pixels=args.output_pixels,
+    )
+    print(json.dumps(summary, indent=2))
+    return 0
 
 
 def _command_run(args: argparse.Namespace, log: RunLog, attempt: int = 1) -> int:
@@ -407,6 +434,7 @@ COMMANDS = {
     "analyze": command_analyze,
     "plan": command_plan,
     "replay": command_replay,
+    "build-dataset": command_build_dataset,
     "run": command_run,
 }
 

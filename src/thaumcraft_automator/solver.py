@@ -40,40 +40,77 @@ def roots_connected(roots: set[Cell], assignment: dict[Cell, str]) -> bool:
     return False
 
 
+def _visibility_risk(
+    first_cell: Cell,
+    first_aspect: str,
+    second_cell: Cell,
+    second_aspect: str,
+) -> int:
+    """Penalize an empirically unreadable adjacent icon arrangement.
+
+    Research Tweaks draws 30x30 aspect tags whose hex centers are only about
+    15.6 logical pixels apart. In live evidence, every Potentia placed one
+    lower-right axial step from Praecantatio failed field-model verification.
+    The risk is symmetric with respect to graph traversal: only the rendered
+    Potentia/Praecantatio positions matter.
+    """
+    if first_aspect == "potentia" and second_aspect == "praecantatio":
+        potentia, praecantatio = first_cell, second_cell
+    elif first_aspect == "praecantatio" and second_aspect == "potentia":
+        potentia, praecantatio = second_cell, first_cell
+    else:
+        return 0
+    return int(
+        (potentia.q - praecantatio.q, potentia.r - praecantatio.r) == (1, 0)
+    )
+
+
 def _bridge(
     source: set[Cell],
     target: set[Cell],
     assignment: dict[Cell, str],
     free: set[Cell],
     available: dict[str, int],
-) -> tuple[tuple[int, float], list[Placement]] | None:
+) -> tuple[tuple[int, int, float], list[Placement]] | None:
     usable_aspects = {name for name, count in available.items() if count > 0}
     serial = itertools.count()
-    heap: list[tuple[int, float, int, Cell, str]] = []
-    distance: dict[tuple[Cell, str], tuple[int, float]] = {}
+    heap: list[tuple[int, int, float, int, Cell, str]] = []
+    distance: dict[tuple[Cell, str], tuple[int, int, float]] = {}
     parent: dict[tuple[Cell, str], tuple[Cell, str] | None] = {}
+    best_goal: tuple[tuple[int, int, float], list[Placement]] | None = None
     for cell in sorted(source):
         state = (cell, assignment[cell])
-        distance[state] = (0, 0.0)
+        distance[state] = (0, 0, 0.0)
         parent[state] = None
-        heapq.heappush(heap, (0, 0.0, next(serial), *state))
+        heapq.heappush(heap, (0, 0, 0.0, next(serial), *state))
 
     while heap:
-        steps, scarcity, _, cell, aspect = heapq.heappop(heap)
+        steps, visibility_risk, scarcity, _, cell, aspect = heapq.heappop(heap)
         state = (cell, aspect)
-        cost = (steps, scarcity)
+        cost = (steps, visibility_risk, scarcity)
         if cost != distance.get(state):
             continue
+        if best_goal is not None and cost >= best_goal[0]:
+            break
         for neighbor in cell.neighbors():
             if neighbor in assignment:
                 if neighbor in target and related(aspect, assignment[neighbor]):
+                    goal_cost = (
+                        steps,
+                        visibility_risk + _visibility_risk(
+                            cell, aspect, neighbor, assignment[neighbor]
+                        ),
+                        scarcity,
+                    )
                     path: list[Placement] = []
                     cursor: tuple[Cell, str] | None = state
                     while cursor is not None and cursor[0] not in source:
                         path.append(Placement(cursor[0], cursor[1]))
                         cursor = parent[cursor]
                     path.reverse()
-                    return cost, path
+                    candidate = (goal_cost, path)
+                    if best_goal is None or candidate[0] < best_goal[0]:
+                        best_goal = candidate
                 # All source cells are already seeded. Entering some other
                 # occupied component before the target could make the chosen
                 # pair and count accounting ambiguous, so do not traverse it.
@@ -85,14 +122,18 @@ def _bridge(
             ):
                 next_state = (neighbor, next_aspect)
                 # Path length is lexicographically absolute. Among equal-length
-                # paths, minimize consumption pressure using the actual trusted
-                # count; unlike the old capped scalar, 500 is preferable to 25.
+                # paths, avoid empirically unreadable overlap geometry, then
+                # minimize consumption pressure using the actual trusted count;
+                # unlike the old capped scalar, 500 is preferable to 25.
                 next_cost = (
                     steps + 1,
+                    visibility_risk + _visibility_risk(
+                        cell, aspect, neighbor, next_aspect
+                    ),
                     scarcity + 1.0 / available[next_aspect],
                 )
                 if next_cost >= distance.get(
-                    next_state, (2**31 - 1, float("inf"))
+                    next_state, (2**31 - 1, 2**31 - 1, float("inf"))
                 ):
                     continue
                 distance[next_state] = next_cost
@@ -100,7 +141,7 @@ def _bridge(
                 heapq.heappush(
                     heap, (*next_cost, next(serial), neighbor, next_aspect)
                 )
-    return None
+    return best_goal
 
 
 def solve(analysis: Analysis) -> ResearchPlan:
@@ -122,7 +163,7 @@ def solve(analysis: Analysis) -> ResearchPlan:
         root_components = [component for component in components if component & root_cells]
         if len(root_components) == 1 and root_cells <= root_components[0]:
             break
-        best: tuple[tuple[int, float], list[Placement]] | None = None
+        best: tuple[tuple[int, int, float], list[Placement]] | None = None
         for index, source in enumerate(root_components):
             for target in root_components[index + 1:]:
                 candidate = _bridge(source, target, assignment, free, remaining)

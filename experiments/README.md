@@ -124,6 +124,41 @@ usage, estimated remaining counts, verification attempts, note durations,
 model inference, screen capture, solver time, native input calls, and deliberate
 delays. This makes future speed changes evidence-driven rather than speculative.
 
+## 2026-07-15: occlusion-aware routing and action labels
+
+The accumulated telemetry contains 249 commanded placements across 35 aspects,
+288 post-placement verification inferences, and 549 retained captures. Of 24
+placement-verification failures, 16 expected `potentia`. Reconstructing the
+pre-click field for every Potentia run showed an especially sharp directional
+failure: all six logged placements one lower-right axial step from adjacent
+`praecantatio` failed field-model verification. Some rows are retries of the
+same layout, so this is not six independent notes, but the pixel/model evidence
+matches the pattern: a normal Potentia scored `0.922`, an isolated difficult
+one scored `0.525`, and the lower-right overlap scored only `0.00057` while a
+weak `vitreus` candidate won.
+
+Research Tweaks bytecode explains why. It asks Thaumcraft to draw 30x30-logical
+aspect tags while adjacent hex centers are only about 15.59 logical pixels
+apart. The icons therefore overlap heavily by design. The installed jars expose
+exact PNG textures for at least 66 of the 79 aspect classes, so synthetic
+overlap generation is feasible, but this is not primarily a bounding-box
+localization problem: every cell center is already known mathematically.
+
+The solver now adds an empirical visibility-risk component between path length
+and scarcity. It avoids Potentia lower-right of Praecantatio only when an
+equal-length route exists; it never adds placements solely for model comfort.
+Re-solving all 34 saved live previews eliminated all five plans containing the
+risky arrangement, changed no placement count, and left 29 plans untouched.
+
+`thaum-auto build-dataset` converts the durable logs into fixed-size,
+target-centered temporal crops. A commanded action supplies the exact aspect
+and cell, detector-verified placements form high-confidence positives, failed
+targets remain ambiguous, and post-to-post pairs provide hard negatives for
+animation and settling. Full desktop screenshots are never copied. This data
+is intended for a center-cell context classifier or temporal placement model;
+random frame splits are invalid because adjacent captures and optimistic
+retries share the same note layout. Holdouts must be grouped by run/note/layout.
+
 Run the suite with the downloaded model directory:
 
 ```bash

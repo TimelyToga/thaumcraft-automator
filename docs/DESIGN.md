@@ -65,14 +65,17 @@ into the target component must also satisfy that edge. The cheapest bridge is
 committed, detected counts are decremented, and components are recomputed until
 all original roots share a valid path.
 
-The objective lexicographically minimizes placed hexes first, then minimizes
-the sum of `1 / detected_count` across equal-length paths. This makes palette
-digit OCR a strict secondary preference: it will never add a hex merely to
+The objective lexicographically minimizes placed hexes first, then known visual
+occlusion risk, then the sum of `1 / detected_count` across otherwise equal
+paths. The current risk table contains one strongly evidenced arrangement:
+Potentia one lower-right axial step from Praecantatio. This never adds a hex for
+model comfort; it only selects a different equal-length route. Palette digit
+OCR remains a strict secondary preference: it will never add a hex merely to
 conserve an aspect, but it prefers a larger detected count when both routes
-require the same number of placements. Live telemetry shows that the digit OCR
-is noisier than icon identity, so count changes are not used to declare a
-placement successful. If trusted aspect detections cannot produce a route, the
-solver fails instead of guessing.
+require the same number of placements and visibility risk. Live telemetry
+shows that the digit OCR is noisier than icon identity, so count changes are
+not used to declare a placement successful. If trusted aspect detections cannot
+produce a route, the solver fails instead of guessing.
 
 This is a greedy Steiner approximation, not a globally minimal proof. It is
 small, deterministic, count-aware at bridge boundaries, and solved all supplied

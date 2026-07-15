@@ -60,6 +60,20 @@ Because every verification frame is retained, a large batch can use several
 hundred MiB; `timings.txt` reports the run's artifact size, and old ignored
 directories under `artifacts/runs/` may be deleted whenever no longer useful.
 
+The retained action log can also produce a privacy-safe temporal training set:
+
+```bash
+thaum-auto build-dataset \
+  --runs artifacts/runs \
+  --output artifacts/datasets/live-actions-$(date +%Y%m%d)
+```
+
+Only target-centered parchment crops are copied; full desktop screenshots are
+never included. The commanded aspect and exact axial cell are deterministic
+labels. Failed visual verification remains explicitly `ambiguous` rather than
+being silently promoted to a positive example, and repeated post-click frames
+are emitted as animation/settling hard negatives.
+
 ## Inventory setup and batch mode
 
 Thaumcraft Research Tweaks has two distinct scribing-tool requirements:
@@ -124,6 +138,7 @@ thaum-auto setup                  download/hash/validate models
 thaum-auto analyze IMAGE         print detected GUI, roots, cells, palette
 thaum-auto plan IMAGE            print a solution; optionally --overlay FILE
 thaum-auto replay DIRECTORY      solve all PNG fixtures with overlays/report
+thaum-auto build-dataset         crop action-labeled temporal training pairs
 thaum-auto run                    capture and preview; no input by default
 thaum-auto run --execute          guarded batch execution
 thaum-auto run --execute --non-optimistic  disable fresh-state recovery

@@ -2,9 +2,10 @@ from pathlib import Path
 
 import pytest
 
+from thaumcraft_automator import solver
 from thaumcraft_automator.solver import SolverError, roots_connected, solve
 from thaumcraft_automator.types import (
-    Analysis, Cell, DetectedHex, GuiLocation, PaletteEntry,
+    Analysis, Cell, DetectedHex, GuiLocation, PaletteEntry, Placement,
 )
 
 
@@ -56,3 +57,43 @@ def test_solver_prefers_actual_abundance_after_minimum_path_length() -> None:
     plan = solve(analysis)
 
     assert [placement.aspect for placement in plan.placements] == ["arbor", "herba"]
+
+
+def test_bridge_avoids_potentia_lower_right_of_praecantatio_when_equal(
+    monkeypatch,
+) -> None:
+    praecantatio = Cell(0, 0)
+    target = Cell(1, 1)
+    risky = Cell(1, 0)
+    safe = Cell(0, 1)
+    monkeypatch.setattr(
+        solver,
+        "RELATIONS",
+        {
+            "praecantatio": {"potentia", "safe"},
+            "potentia": {"praecantatio", "target"},
+            "safe": {"praecantatio", "target"},
+            "target": {"potentia", "safe"},
+        },
+    )
+    monkeypatch.setattr(
+        solver,
+        "related",
+        lambda left, right: right in solver.RELATIONS[left],
+    )
+
+    bridge = solver._bridge(
+        {praecantatio},
+        {target},
+        {praecantatio: "praecantatio", target: "target"},
+        {risky, safe},
+        {"potentia": 10, "safe": 10},
+    )
+
+    assert bridge is not None
+    assert bridge[0][0] == 1
+    assert bridge[0][1] == 0
+    assert bridge[1] in (
+        [Placement(risky, "safe")],
+        [Placement(safe, "safe")],
+    )
