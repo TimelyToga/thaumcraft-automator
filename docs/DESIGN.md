@@ -119,4 +119,7 @@ checks and mouse fail-safes remain active, but post-placement field inference is
 deferred until the complete plan has been entered. The final state must match
 Research Tweaks' completed-note presentation; otherwise the attempt remains a
 recoverable failure. The mode can therefore tolerate intermediate aspect-class
-confusion without silently declaring an unsolved note successful.
+confusion without silently declaring an unsolved note successful. Completion
+requires no detected free hexes, every original root position still occupied,
+and a spatially connected occupied component containing all those positions;
+the aspect identities themselves are deliberately ignored.

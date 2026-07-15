@@ -277,8 +277,8 @@ def test_execute_current_can_defer_all_field_inference_until_note_end(
     monkeypatch.setattr(runtime, "analyze_field_image", analyze)
     monkeypatch.setattr(
         runtime,
-        "_research_completion_presentation_visible",
-        lambda *args: True,
+        "_research_completion_presentation_status",
+        lambda *args: (True, 2, True),
     )
     monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
 
@@ -308,8 +308,8 @@ def test_final_note_verification_retries_then_remains_fail_closed(
     monkeypatch.setattr(runtime, "analyze_field_image", lambda *args: after)
     monkeypatch.setattr(
         runtime,
-        "_research_completion_presentation_visible",
-        lambda *args: False,
+        "_research_completion_presentation_status",
+        lambda *args: (False, 0, False),
     )
     monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
 
@@ -398,7 +398,7 @@ def test_final_completion_uses_hidden_grid_and_spatial_not_semantic_connection(
         tmp_path / "completed.png",
         gui,
         {
-            aer: DetectedHex(aer, "aer", 0.97, 450, 600),
+            aer: DetectedHex(aer, "ordo", 0.97, 450, 600),
             bridge: DetectedHex(bridge, "cognitio", 0.97, 500, 600),
             ignis: DetectedHex(ignis, "ignis", 0.97, 550, 600),
         },
@@ -415,6 +415,12 @@ def test_final_completion_uses_hidden_grid_and_spatial_not_semantic_connection(
     confused_but_complete.hexes[Cell(0, 1)] = DetectedHex(
         Cell(0, 1), "free_hex", 0.99, 500, 650
     )
+    assert not runtime._research_completion_presentation_visible(
+        before, confused_but_complete
+    )
+
+    confused_but_complete.hexes.pop(Cell(0, 1))
+    confused_but_complete.hexes.pop(aer)
     assert not runtime._research_completion_presentation_visible(
         before, confused_but_complete
     )

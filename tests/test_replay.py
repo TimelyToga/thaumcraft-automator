@@ -213,3 +213,30 @@ def test_live_completed_grid_and_hovered_hex_regressions() -> None:
     assert hovered.hexes[Cell(0, 2)].kind == "free_hex"
     assert hovered.hexes[Cell(0, 2)].confidence >= 0.30
     assert len(solve(hovered).placements) == 6
+
+
+def test_final_only_completion_tolerates_original_root_class_confusion() -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    from thaumcraft_automator import runtime
+    from thaumcraft_automator.types import Cell
+
+    regressions = SCREENSHOTS / "regressions"
+    before = analyze_image(
+        regressions / "final-only-root-confusion-before.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+    completed = analyze_field_image(
+        regressions / "final-only-root-confusion-completed.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+
+    assert before.roots[Cell(-2, 0)] == "cognitio"
+    assert completed.roots[Cell(-2, 0)] == "strontio"
+    assert before.roots[Cell(-3, 2)] == "vacuos"
+    assert completed.roots[Cell(-3, 2)] == "coralos"
+    assert not completed.free_cells
+    assert not runtime._research_completion_visible(before, completed)
+    assert runtime._research_completion_presentation_visible(before, completed)

@@ -346,19 +346,23 @@ def _research_completion_visible(before: Analysis, after: Analysis) -> bool:
 def _research_completion_presentation_visible(
     before: Analysis, after: Analysis
 ) -> bool:
-    """Recognize a hidden completed grid without trusting placed aspect labels."""
-    if len(before.roots) < 2 or after.free_cells:
-        return False
+    """Recognize a hidden completed grid without trusting any aspect labels."""
+    return _research_completion_presentation_status(before, after)[0]
+
+
+def _research_completion_presentation_status(
+    before: Analysis, after: Analysis
+) -> tuple[bool, int, bool]:
+    """Return completion, occupied-original count, and spatial connectivity."""
+    if len(before.roots) < 2:
+        return False, 0, False
     original_roots = set(before.roots)
-    for cell, aspect in before.roots.items():
-        item = after.hexes.get(cell)
-        if (
-            item is None
-            or item.confidence_for(aspect) < ORIGINAL_ROOT_VERIFICATION_CONFIDENCE
-        ):
-            return False
     occupied = set(after.roots)
-    visited = {next(iter(original_roots))}
+    occupied_originals = len(original_roots & occupied)
+    start = next(iter(original_roots))
+    if start not in occupied:
+        return False, occupied_originals, False
+    visited = {start}
     frontier = list(visited)
     while frontier:
         cell = frontier.pop()
@@ -366,7 +370,13 @@ def _research_completion_presentation_visible(
             if neighbor in occupied and neighbor not in visited:
                 visited.add(neighbor)
                 frontier.append(neighbor)
-    return original_roots <= visited
+    spatially_connected = original_roots <= visited
+    complete = (
+        not after.free_cells
+        and occupied_originals == len(original_roots)
+        and spatially_connected
+    )
+    return complete, occupied_originals, spatially_connected
 
 
 def _placement_evidence(
@@ -470,11 +480,15 @@ class LiveRunner:
                     after = analyze_field_image(
                         verify_path, self.minecraft, self.model_dir
                     )
-                complete = _research_completion_presentation_visible(
-                    before, after
+                complete, occupied_originals, spatially_connected = (
+                    _research_completion_presentation_status(
+                        before, after
+                    )
                 )
                 last_observation = (
-                    f"roots={len(after.roots)}, free_hexes={len(after.free_cells)}"
+                    f"roots={len(after.roots)}, free_hexes={len(after.free_cells)}, "
+                    f"occupied_originals={occupied_originals}/{len(before.roots)}, "
+                    f"spatially_connected={str(spatially_connected).lower()}"
                 )
             except VisionError as error:
                 complete = False
