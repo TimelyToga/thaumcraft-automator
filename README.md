@@ -110,7 +110,7 @@ If auto-discovery selects the wrong retained Prism instance, add
 - `ThaumcraftResearchTweaks-1.4.0.jar`
 - macOS, windowed Minecraft
 - GUI scales 2, 3, and 4; scale 3 receives the strictest live support
-- eleven supplied/live screenshots across 1040×859, 1155×1034, 2116×1210,
+- thirteen supplied/live screenshots across 1040×859, 1155×1034, 2116×1210,
   3440×1440, and 3552×1527
 
 See [docs/DESIGN.md](docs/DESIGN.md) and

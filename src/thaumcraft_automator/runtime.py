@@ -221,6 +221,15 @@ def note_slot_center(analysis: Analysis) -> tuple[float, float]:
     return analysis.gui.x + 243 * scale, analysis.gui.y + 18 * scale
 
 
+def verification_rest_point(analysis: Analysis) -> tuple[float, float]:
+    """Return an inert parchment-margin point that cannot obscure a hex."""
+    scale = analysis.gui.scale
+    return (
+        analysis.gui.parchment_x + 8 * scale,
+        analysis.gui.parchment_y + 8 * scale,
+    )
+
+
 def _slot_pixels(image: Image.Image, analysis: Analysis, slot: int) -> np.ndarray:
     x, y = inventory_slot_center(analysis, slot)
     radius = 6 * analysis.gui.scale
@@ -334,6 +343,11 @@ class LiveRunner:
                     self.mouse.move(self._point((target.x, target.y), image))
                     self.mouse.right()
                 self.mouse.up()
+                # Research Tweaks draws a hover/drag overlay on the cell under
+                # the cursor. It can substantially occlude the aspect that was
+                # just placed, so park on the empty parchment margin before the
+                # verification screenshot.
+                self.mouse.move(self._point(verification_rest_point(analysis), image))
                 time.sleep(0.35)
 
                 verify_path, verify_image = self.capture()
@@ -341,9 +355,12 @@ class LiveRunner:
                 for placement in placements:
                     item = verified.hexes.get(placement.cell)
                     if item is None or item.kind != placement.aspect or item.confidence < 0.70:
+                        observed = "None" if item is None else (
+                            f"{item.kind} at confidence {item.confidence:.3f}"
+                        )
                         raise AutomationAbort(
                             f"post-click verification failed at {placement.cell}: "
-                            f"expected {placement.aspect}, saw {None if item is None else item.kind}"
+                            f"expected {placement.aspect}, saw {observed}"
                         )
                     completed[placement.cell] = placement.aspect
             final_assignment = dict(analysis.roots) | completed

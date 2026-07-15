@@ -50,6 +50,18 @@ the original `0.72` intake threshold. The field threshold is now `0.65`; exact
 grid snapping plus the separate `0.70` execution-verification threshold remain
 in force. `live-telum-placed.png` preserves the event as a regression fixture.
 
+## 2026-07-14: first batch attempt and cursor occlusion
+
+The first batch stopped after placing two `ordo` aspects. The palette counter
+fell from 654 to 652, and the unhovered first cell was classified as `ordo` at
+`0.987`. The final cell remained under the cursor, where Research Tweaks drew a
+green hover/drag overlay; that occluded cell was classified as `alienis` at only
+`0.678`. Execution correctly rejected it because it was both the wrong class
+and below the `0.70` verification threshold. Verification now moves the cursor
+to an empty parchment margin after releasing the drag and before capturing.
+`live-batch-before-ordo.png` and `live-batch-hovered-ordo.png` preserve the
+before/after evidence, and a runtime test locks the move-before-capture order.
+
 Run the suite with the downloaded model directory:
 
 ```bash
