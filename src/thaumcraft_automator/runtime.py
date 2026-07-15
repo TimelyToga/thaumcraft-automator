@@ -14,7 +14,7 @@ from PIL import Image
 from .models import default_model_dir
 from .solver import roots_connected, solve
 from .telemetry import RunLog, logged_sleep, measured
-from .types import Analysis, Cell, Placement, ResearchPlan
+from .types import Analysis, Cell, DetectedHex, Placement, ResearchPlan
 from .vision import analyze_image, discover_minecraft, locate_gui
 
 
@@ -315,6 +315,35 @@ def placement_runs(
     return runs
 
 
+PLACEMENT_VERIFICATION_CONFIDENCE = 0.64
+ORIGINAL_ROOT_VERIFICATION_CONFIDENCE = 0.80
+
+
+def _research_completion_visible(before: Analysis, after: Analysis) -> bool:
+    """Recognize the state where Research Tweaks hides the completed grid."""
+    if len(before.roots) < 2 or after.free_cells:
+        return False
+    for cell, aspect in before.roots.items():
+        item = after.hexes.get(cell)
+        if (
+            item is None
+            or item.confidence_for(aspect) < ORIGINAL_ROOT_VERIFICATION_CONFIDENCE
+        ):
+            return False
+    return roots_connected(set(before.roots), after.roots)
+
+
+def _placement_evidence(
+    item: DetectedHex | None, aspect: str
+) -> tuple[float, str]:
+    if item is None:
+        return 0.0, "missing"
+    confidence = item.confidence_for(aspect)
+    if confidence < PLACEMENT_VERIFICATION_CONFIDENCE:
+        return confidence, "insufficient"
+    return confidence, "primary" if item.kind == aspect else "compatible_candidate"
+
+
 class LiveRunner:
     def __init__(
         self,
@@ -392,6 +421,7 @@ class LiveRunner:
             if entry is None or entry.count < count:
                 raise AutomationAbort(f"trusted palette count changed for {aspect}")
         completed: dict[Cell, str] = {}
+        research_complete = False
         try:
             # Spatial validity is incremental. A later occurrence of the same
             # aspect may depend on intervening placements, so global grouping
@@ -430,6 +460,7 @@ class LiveRunner:
 
                 verified: Analysis | None = None
                 mismatches: list[tuple[Placement, str]] = []
+                evidence_by_cell: dict[str, tuple[float, str]] = {}
                 attempt = 0
                 for attempt in range(1, 4):
                     if attempt > 1:
@@ -456,13 +487,19 @@ class LiveRunner:
                             verify_path, self.minecraft, self.model_dir
                         )
                     mismatches = []
-                    for placement in placements:
-                        item = verified.hexes.get(placement.cell)
-                        if (
-                            item is None
-                            or item.kind != placement.aspect
-                            or item.confidence < 0.70
-                        ):
+                    evidence_by_cell = {}
+                    research_complete = _research_completion_visible(analysis, verified)
+                    if not research_complete:
+                        for placement in placements:
+                            item = verified.hexes.get(placement.cell)
+                            confidence, basis = _placement_evidence(
+                                item, placement.aspect
+                            )
+                            evidence_by_cell[
+                                f"{placement.cell.q},{placement.cell.r}"
+                            ] = (confidence, basis)
+                            if confidence >= PLACEMENT_VERIFICATION_CONFIDENCE:
+                                continue
                             observed = "None" if item is None else (
                                 f"{item.kind} at confidence {item.confidence:.3f}"
                             )
@@ -498,6 +535,15 @@ class LiveRunner:
                             cell={"q": placement.cell.q, "r": placement.cell.r},
                             expected=placement.aspect,
                             observed=observed,
+                            candidates=(
+                                []
+                                if verified is None
+                                or verified.hexes.get(placement.cell) is None
+                                else verified.hexes[placement.cell].candidates
+                            ),
+                            free_hexes=(
+                                None if verified is None else len(verified.free_cells)
+                            ),
                             duration_seconds=round(
                                 time.perf_counter() - run_started, 6
                             ),
@@ -525,15 +571,21 @@ class LiveRunner:
                         palette_count_after=(
                             None if after_entry is None else after_entry.count
                         ),
+                        research_complete=research_complete,
                         confidence_by_cell={
-                            f"{item.cell.q},{item.cell.r}": verified.hexes[
-                                item.cell
-                            ].confidence
-                            for item in placements
+                            key: round(value[0], 6)
+                            for key, value in evidence_by_cell.items()
+                        },
+                        verification_basis_by_cell={
+                            key: value[1] for key, value in evidence_by_cell.items()
                         },
                     )
+                if research_complete:
+                    break
             final_assignment = dict(analysis.roots) | completed
-            if not roots_connected(set(analysis.roots), final_assignment):
+            if not research_complete and not roots_connected(
+                set(analysis.roots), final_assignment
+            ):
                 raise AutomationAbort("post-click graph verification did not connect every original root")
         finally:
             self.mouse.emergency_release()

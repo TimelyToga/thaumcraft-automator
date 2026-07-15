@@ -43,6 +43,14 @@ class DetectedHex:
     confidence: float
     x: float
     y: float
+    candidates: tuple[tuple[str, float], ...] = ()
+
+    def confidence_for(self, kind: str) -> float:
+        """Return the detector confidence for a specific interpretation."""
+        scores = [score for name, score in self.candidates if name == kind]
+        if self.kind == kind:
+            scores.append(self.confidence)
+        return max(scores, default=0.0)
 
 
 @dataclass(frozen=True)
@@ -124,4 +132,3 @@ class ResearchPlan:
             ],
             "used": dict(sorted(self.used.items())),
         }
-

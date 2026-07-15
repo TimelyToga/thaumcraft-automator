@@ -25,8 +25,11 @@ exactly.
 7. Preserve solver order, grouping only immediately consecutive equal aspects.
    Start a left drag on the panel cell and use the Research Tweaks
    right-click-while-dragging operation on each target hex in that run.
-8. Recapture and verify each run before continuing. Ambiguous animation frames
-   may be recaptured, but the input event is never repeated.
+8. Recapture and verify each run before continuing. Verification accepts an
+   exact expected-class prediction, a graph-consistent secondary prediction,
+   or the distinctive completed-note state where the free grid disappears and
+   the preserved roots are connected. Ambiguous animation frames may be
+   recaptured, but the input event is never repeated.
 
 The exact GUI behavior and layout are grounded in the
 [`GTNewHorizons/thaumcraft-research-tweaks`](https://github.com/GTNewHorizons/thaumcraft-research-tweaks)
@@ -63,11 +66,13 @@ committed, detected counts are decremented, and components are recomputed until
 all original roots share a valid path.
 
 The objective lexicographically minimizes placed hexes first, then minimizes
-the sum of `1 / detected_count` across equal-length paths. This makes the real
-palette counts a strict secondary preference: it will never add a hex merely
-to conserve an aspect, but it prefers 500 available units over 25 when both
-routes require the same number of placements. If trusted detections cannot
-produce a route, the solver fails instead of using weak icon classifications.
+the sum of `1 / detected_count` across equal-length paths. This makes palette
+digit OCR a strict secondary preference: it will never add a hex merely to
+conserve an aspect, but it prefers a larger detected count when both routes
+require the same number of placements. Live telemetry shows that the digit OCR
+is noisier than icon identity, so count changes are not used to declare a
+placement successful. If trusted aspect detections cannot produce a route, the
+solver fails instead of guessing.
 
 This is a greedy Steiner approximation, not a globally minimal proof. It is
 small, deterministic, count-aware at bridge boundaries, and solved all supplied
@@ -98,7 +103,10 @@ reopen the table by a remembered world coordinate.
 Each live run has an append-only JSONL event stream plus JSON/text summaries.
 Leaf timings distinguish screen capture, image decoding, full ONNX analysis,
 GUI-only stability checks, solver time, native mouse-helper calls, and every
-intentional delay. Per-note and per-placement-run records add the plan, aspect
-counts, verification attempts, and outcomes. Execution frames are retained in
-the same ignored artifact directory, allowing a later optimization to be based
-on measured bottlenecks without weakening the fail-closed checks.
+intentional delay. Per-note and per-placement-run records add the plan,
+aspect-count estimates, verification candidates, completion-state evidence,
+attempts, and outcomes. The raw initial screenshot and analysis are saved
+before solving, so even a solver failure retains its input. Execution frames
+are retained in the same ignored artifact directory, allowing a later
+optimization to be based on measured bottlenecks without weakening the
+fail-closed checks.

@@ -142,3 +142,60 @@ def test_transient_telum_frame_is_not_accepted_as_verified() -> None:
     assert transient.hexes.get(Cell(-3, 1)) is None
     assert before.hexes[Cell(4, -3)].kind == "vacuos"
     assert transient.hexes.get(Cell(4, -3)) is None
+
+
+def test_live_low_confidence_and_secondary_placement_regressions() -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    from thaumcraft_automator.types import Cell
+
+    regressions = SCREENSHOTS / "regressions"
+    potentia = analyze_image(
+        regressions / "live-batch-potentia-low-confidence.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+    metallum = analyze_image(
+        regressions / "live-batch-metallum-secondary-class.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+
+    potentia_item = potentia.hexes[Cell(1, 1)]
+    assert potentia_item.kind == "potentia"
+    assert potentia_item.confidence_for("potentia") >= 0.64
+
+    metallum_item = metallum.hexes[Cell(0, 2)]
+    assert metallum_item.kind == "metallum"
+    assert metallum_item.confidence_for("metallum") >= 0.64
+    assert any(name == "saxum" for name, _ in metallum_item.candidates)
+
+
+def test_live_completed_grid_and_hovered_hex_regressions() -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    from thaumcraft_automator import runtime
+    from thaumcraft_automator.types import Cell
+
+    regressions = SCREENSHOTS / "regressions"
+    completed = analyze_image(
+        regressions / "live-batch-completed-aer-grid-hidden.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+    before_completed = analyze_image(
+        regressions / "live-batch-before-completed-aer.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+    hovered = analyze_image(
+        regressions / "live-batch-hovered-free-hex.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
+
+    assert not completed.free_cells
+    assert runtime._research_completion_visible(before_completed, completed)
+    assert hovered.hexes[Cell(0, 2)].kind == "free_hex"
+    assert hovered.hexes[Cell(0, 2)].confidence >= 0.30
+    assert len(solve(hovered).placements) == 6

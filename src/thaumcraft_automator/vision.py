@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from .aspects import related
 from .models import Detector, FIELD_MODEL, INVENTORY_MODEL, default_model_dir
 from .types import (
     Analysis, Cell, DetectedHex, GuiLocation, PaletteEntry, Prediction, ResearchPlan,
@@ -23,6 +24,9 @@ PALETTE_Y = 12
 PALETTE_WIDTH = 64
 PALETTE_HEIGHT = 192
 PALETTE_X = {"left": 12, "right": 266}
+FIELD_ASPECT_CONFIDENCE = 0.64
+HOVERED_FREE_HEX_CONFIDENCE = 0.30
+AMBIGUOUS_ASPECT_CONFIDENCE = 0.90
 
 
 class VisionError(RuntimeError):
@@ -150,16 +154,23 @@ def _detect_field(
         gui.parchment_x + PARCHMENT_SIZE * scale,
         gui.parchment_y + PARCHMENT_SIZE * scale,
     ))
-    # Newly placed (non-root) icons can render a little less prominently than
-    # root aspects. Live GTNH evidence put a correctly placed telum at 0.716,
-    # so retain a modest margin while the grid snap and per-cell winner still
-    # reject low-quality detections.
-    predictions = detector.predict(crop, confidence=0.65)
+    # Newly placed (non-root) icons render less prominently than roots. Live
+    # evidence includes a correct potentia at 0.648. A hovered free hex is a
+    # second special case: its yellow outline scored 0.323 instead of ~0.99.
+    # Only free_hex may use that lower band, with a much tighter grid snap.
+    predictions = detector.predict(crop, confidence=HOVERED_FREE_HEX_CONFIDENCE)
     by_cell: dict[Cell, list[Prediction]] = defaultdict(list)
     warnings: list[str] = []
     for prediction in predictions:
         cell, distance = _snap_hex(prediction.x, prediction.y, scale)
-        if distance > 4.0:
+        weak_hovered_free = (
+            prediction.name == "free_hex"
+            and prediction.confidence < FIELD_ASPECT_CONFIDENCE
+        )
+        if prediction.confidence < FIELD_ASPECT_CONFIDENCE and not weak_hovered_free:
+            continue
+        maximum_distance = 1.0 if weak_hovered_free else 4.0
+        if distance > maximum_distance:
             warnings.append(
                 f"ignored off-grid field detection {prediction.name} "
                 f"({prediction.confidence:.3f}, distance={distance:.2f})"
@@ -170,6 +181,11 @@ def _detect_field(
     detected: dict[Cell, DetectedHex] = {}
     for cell, options in by_cell.items():
         prediction = max(options, key=lambda item: item.confidence)
+        candidate_scores: dict[str, float] = {}
+        for option in options:
+            candidate_scores[option.name] = max(
+                candidate_scores.get(option.name, 0.0), option.confidence
+            )
         center_x, center_y = hex_center(cell)
         detected[cell] = DetectedHex(
             cell,
@@ -177,6 +193,59 @@ def _detect_field(
             prediction.confidence,
             gui.parchment_x + center_x * scale,
             gui.parchment_y + center_y * scale,
+            tuple(sorted(candidate_scores.items(), key=lambda item: item[1], reverse=True)),
+        )
+
+    # The pinned detector sometimes ranks a visually similar label above the
+    # correct one for a small placed icon. Resolve only low-confidence winners,
+    # and only when an alternate candidate creates a relationship to an
+    # adjacent, confidently detected aspect while the winner does not. This
+    # recovered a 0.704 metallum mislabeled as 0.851 saxum next to vitreus,
+    # without ever rewriting the ~0.98 original research roots.
+    for cell, item in list(detected.items()):
+        if (
+            item.kind in {"free_hex", "script"}
+            or item.confidence >= AMBIGUOUS_ASPECT_CONFIDENCE
+        ):
+            continue
+        neighbors = [
+            detected[neighbor]
+            for neighbor in cell.neighbors()
+            if neighbor in detected
+            and detected[neighbor].kind not in {"free_hex", "script"}
+            and detected[neighbor].confidence >= AMBIGUOUS_ASPECT_CONFIDENCE
+        ]
+        if not neighbors:
+            continue
+        winner_links = sum(related(item.kind, neighbor.kind) for neighbor in neighbors)
+        alternatives = [
+            (name, confidence)
+            for name, confidence in item.candidates
+            if name not in {"free_hex", "script"}
+            and confidence >= FIELD_ASPECT_CONFIDENCE
+            and sum(related(name, neighbor.kind) for neighbor in neighbors) > winner_links
+        ]
+        if not alternatives:
+            continue
+        replacement, confidence = max(
+            alternatives,
+            key=lambda candidate: (
+                sum(related(candidate[0], neighbor.kind) for neighbor in neighbors),
+                candidate[1],
+            ),
+        )
+        detected[cell] = DetectedHex(
+            item.cell,
+            replacement,
+            confidence,
+            item.x,
+            item.y,
+            item.candidates,
+        )
+        warnings.append(
+            f"resolved ambiguous field cell {cell} from {item.kind} "
+            f"({item.confidence:.3f}) to {replacement} ({confidence:.3f}) "
+            "using adjacent aspect compatibility"
         )
     roots = [item for item in detected.values() if item.kind not in {"free_hex", "script"}]
     if len(roots) < 2:

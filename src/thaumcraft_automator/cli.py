@@ -167,9 +167,19 @@ def _command_run(args: argparse.Namespace, log: RunLog) -> int:
         args.capture_delay,
         log=log,
     )
+    # Preserve the raw input before either model inference or solving. A failed
+    # analysis/solve is exactly when this screenshot is most valuable, and the
+    # shared live preview will be overwritten by the next attempt.
+    initial = log.directory / "initial"
+    initial.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(capture, initial / "preview.png")
+    log.event("initial_capture.saved", path=initial / "preview.png")
     print("Analyzing the captured research table...", flush=True)
     with log.measure("vision.full_analysis", purpose="preview"):
         analysis = analyze_image(capture, minecraft, args.model_dir)
+    (initial / "analysis.json").write_text(
+        json.dumps(analysis.to_dict(), indent=2) + "\n"
+    )
     print("Generating a research solution...", flush=True)
     with log.measure("solver", note="preview"):
         plan = solve(analysis)
@@ -189,9 +199,7 @@ def _command_run(args: argparse.Namespace, log: RunLog) -> int:
         (args.artifacts / "preview.json").write_text(
             json.dumps(preview, indent=2) + "\n"
         )
-        initial = log.directory / "initial"
-        initial.mkdir(parents=True, exist_ok=True)
-        for filename in ("preview.png", "preview-overlay.png", "preview.json"):
+        for filename in ("preview-overlay.png", "preview.json"):
             shutil.copy2(args.artifacts / filename, initial / filename)
     log.event(
         "preview.ready",

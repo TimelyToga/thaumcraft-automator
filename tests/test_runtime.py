@@ -214,6 +214,139 @@ def test_execute_current_recaptures_without_reclicking_transient_icon(
     assert events.count("up") == 1
 
 
+def test_placement_evidence_accepts_expected_secondary_candidate() -> None:
+    item = DetectedHex(
+        Cell(0, 2),
+        "saxum",
+        0.851,
+        500,
+        600,
+        (("saxum", 0.851), ("metallum", 0.704)),
+    )
+
+    confidence, basis = runtime._placement_evidence(item, "metallum")
+
+    assert confidence == pytest.approx(0.704)
+    assert basis == "compatible_candidate"
+
+
+def test_research_completion_requires_hidden_grid_preserved_roots_and_connection(
+    tmp_path: Path,
+) -> None:
+    gui = GuiLocation(100, 200, 3, 0.999, 388, 305)
+    aer = Cell(-1, 0)
+    bridge = Cell(0, 0)
+    ignis = Cell(1, 0)
+    before = Analysis(
+        tmp_path / "before.png",
+        gui,
+        {
+            aer: DetectedHex(aer, "aer", 0.99, 450, 600),
+            bridge: DetectedHex(bridge, "free_hex", 0.99, 500, 600),
+            ignis: DetectedHex(ignis, "ignis", 0.99, 550, 600),
+        },
+        {},
+    )
+    completed = Analysis(
+        tmp_path / "completed.png",
+        gui,
+        {
+            aer: DetectedHex(aer, "aer", 0.97, 450, 600),
+            bridge: DetectedHex(bridge, "lux", 0.96, 500, 600),
+            ignis: DetectedHex(ignis, "ignis", 0.97, 550, 600),
+        },
+        {},
+    )
+
+    assert runtime._research_completion_visible(before, completed)
+
+    completed.hexes[bridge] = DetectedHex(
+        bridge, "free_hex", 0.99, 500, 600
+    )
+    assert not runtime._research_completion_visible(before, completed)
+
+    completed.hexes.pop(bridge)
+    assert not runtime._research_completion_visible(before, completed)
+
+
+def test_execute_current_stops_when_completed_grid_hides_final_placement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[str] = []
+
+    class FakeMouse:
+        def move(self, point: tuple[float, float]) -> None:
+            events.append("move")
+
+        def down(self) -> None:
+            events.append("down")
+
+        def right(self) -> None:
+            events.append("right")
+
+        def up(self) -> None:
+            events.append("up")
+
+        def emergency_release(self) -> None:
+            events.append("release")
+
+    gui = GuiLocation(100, 200, 3, 0.999, 388, 305)
+    aer = Cell(-1, 0)
+    bridge = Cell(0, 0)
+    ignis = Cell(1, 0)
+    unnecessary = Cell(0, 1)
+    palette = {
+        "lux": PaletteEntry("lux", 10, 0.99, 150, 250, "left", 0, 0),
+        "aer": PaletteEntry("aer", 10, 0.99, 200, 250, "left", 1, 0),
+    }
+    before = Analysis(
+        tmp_path / "before.png",
+        gui,
+        {
+            aer: DetectedHex(aer, "aer", 0.99, 450, 600),
+            bridge: DetectedHex(bridge, "free_hex", 0.99, 500, 600),
+            ignis: DetectedHex(ignis, "ignis", 0.99, 550, 600),
+            unnecessary: DetectedHex(
+                unnecessary, "free_hex", 0.99, 500, 650
+            ),
+        },
+        palette,
+    )
+    completed = Analysis(
+        tmp_path / "completed.png",
+        gui,
+        {
+            aer: DetectedHex(aer, "aer", 0.97, 450, 600),
+            bridge: DetectedHex(bridge, "lux", 0.96, 500, 600),
+            ignis: DetectedHex(ignis, "ignis", 0.97, 550, 600),
+        },
+        palette,
+    )
+    plan = ResearchPlan(
+        [Placement(bridge, "lux"), Placement(unnecessary, "aer")],
+        {"lux": 1, "aer": 1},
+        2,
+    )
+    image = Image.new("RGB", (1200, 900))
+    runner = object.__new__(runtime.LiveRunner)
+    runner.mouse = FakeMouse()
+    runner.minecraft = tmp_path
+    runner.model_dir = tmp_path
+    runner.allow_other_scale = False
+    runner.log = None
+    runner._stable_gui = lambda expected: None
+    runner._point = lambda pixel, source: pixel
+    runner.capture = lambda: (tmp_path / "completed.png", image)
+    monkeypatch.setattr(runtime, "analyze_image", lambda *args, **kwargs: completed)
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
+
+    runner.execute_current(image, before, plan)
+
+    assert events.count("right") == 1
+    assert events.count("down") == 1
+    assert events.count("up") == 1
+
+
 def test_note_swap_parks_cursor_before_next_analysis(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
