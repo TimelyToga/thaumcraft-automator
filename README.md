@@ -113,9 +113,9 @@ checks that the GUI has not moved before every input run, but it executes the
 entire planned path without asking the field model to recognize each newly
 placed aspect. It then requires the Research Tweaks completed-note state before
 swapping to the next note. This trades earlier failure detection for tolerance
-of overlapped or visually confused aspect icons. The final check uses occupied
-hex positions rather than aspect identities because overlap can make even an
-original root receive a different high-confidence class after completion.
+of overlapped or visually confused aspect icons. The final check does not run
+the aspect detector: it verifies that the item in the research table's note
+slot changed from the tan pending parchment to the dark completed scroll.
 
 By default, live runs are optimistic about transient perception failures. If
 GUI localization, field/palette detection, path generation, or post-click

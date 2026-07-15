@@ -207,9 +207,13 @@ def test_live_completed_grid_and_hovered_hex_regressions() -> None:
     assert not completed.free_cells
     assert runtime._research_completion_visible(before_completed, completed)
     assert not field_only_completed.palette
-    assert runtime._research_completion_presentation_visible(
-        before_completed, field_only_completed
-    )
+    with Image.open(
+        regressions / "live-batch-completed-aer-grid-hidden.png"
+    ) as image:
+        state, _, _ = runtime.table_note_state(
+            image.convert("RGB"), before_completed
+        )
+    assert state == "completed"
     assert hovered.hexes[Cell(0, 2)].kind == "free_hex"
     assert hovered.hexes[Cell(0, 2)].confidence >= 0.30
     assert len(solve(hovered).placements) == 6
@@ -239,4 +243,58 @@ def test_final_only_completion_tolerates_original_root_class_confusion() -> None
     assert completed.roots[Cell(-3, 2)] == "coralos"
     assert not completed.free_cells
     assert not runtime._research_completion_visible(before, completed)
-    assert runtime._research_completion_presentation_visible(before, completed)
+    with Image.open(
+        regressions / "final-only-root-confusion-before.png"
+    ) as image:
+        pending_state, _, _ = runtime.table_note_state(
+            image.convert("RGB"), before
+        )
+    with Image.open(
+        regressions / "final-only-root-confusion-completed.png"
+    ) as image:
+        completed_state, _, _ = runtime.table_note_state(
+            image.convert("RGB"), before
+        )
+    assert pending_state == "pending"
+    assert completed_state == "completed"
+
+
+def test_completed_scroll_is_authoritative_when_field_has_spatial_gap() -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    from thaumcraft_automator import runtime
+
+    regressions = SCREENSHOTS / "regressions"
+    before_path = regressions / "final-only-scroll-before.png"
+    completed_path = (
+        regressions / "final-only-scroll-completed-spatial-gap.png"
+    )
+    before = analyze_image(before_path, discover_minecraft(), MODEL_DIR)
+    completed = analyze_field_image(
+        completed_path, discover_minecraft(), MODEL_DIR
+    )
+
+    original_roots = set(before.roots)
+    occupied = set(completed.roots)
+    start = next(iter(original_roots))
+    visited = {start}
+    frontier = [start]
+    while frontier:
+        cell = frontier.pop()
+        for neighbor in cell.neighbors():
+            if neighbor in occupied and neighbor not in visited:
+                visited.add(neighbor)
+                frontier.append(neighbor)
+    assert not original_roots <= visited
+    assert not completed.free_cells
+
+    with Image.open(before_path) as image:
+        pending_state, _, _ = runtime.table_note_state(
+            image.convert("RGB"), before
+        )
+    with Image.open(completed_path) as image:
+        completed_state, _, _ = runtime.table_note_state(
+            image.convert("RGB"), before
+        )
+    assert pending_state == "pending"
+    assert completed_state == "completed"

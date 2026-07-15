@@ -17,7 +17,6 @@ from .telemetry import RunLog, logged_sleep, measured
 from .types import Analysis, Cell, DetectedHex, Placement, ResearchPlan
 from .vision import (
     VisionError,
-    analyze_field_image,
     analyze_image,
     discover_minecraft,
     locate_gui,
@@ -245,6 +244,49 @@ def note_slot_center(analysis: Analysis) -> tuple[float, float]:
     return analysis.gui.x + 243 * scale, analysis.gui.y + 18 * scale
 
 
+def _center_pixels(
+    image: Image.Image,
+    center: tuple[float, float],
+    radius: float,
+) -> np.ndarray:
+    x, y = center
+    pixels = np.asarray(image.convert("RGB"))
+    return pixels[
+        int(y - radius):int(y + radius),
+        int(x - radius):int(x + radius),
+    ]
+
+
+def table_note_state(
+    image: Image.Image, analysis: Analysis
+) -> tuple[str, float, float]:
+    """Classify the table slot as pending, completed, missing, or unknown."""
+    radius = 6 * analysis.gui.scale
+    pixels = _center_pixels(
+        image, note_slot_center(analysis), radius
+    ).astype(np.float32)
+    chroma = float((pixels.max(axis=2) - pixels.min(axis=2)).mean())
+    spatial = float(np.std(pixels, axis=(0, 1)).mean())
+    occupied = chroma > 5.0 or spatial > 12.0
+    red, green, blue = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]
+    tan = float((
+        (red > 110)
+        & (green > 60)
+        & (red > green * 1.15)
+        & (green > blue * 1.15)
+    ).mean())
+    dark = float((pixels.max(axis=2) < 90).mean())
+    if not occupied:
+        state = "missing"
+    elif tan >= 0.35 and dark < 0.35:
+        state = "pending"
+    elif tan <= 0.30 and dark >= 0.45:
+        state = "completed"
+    else:
+        state = "unknown"
+    return state, tan, dark
+
+
 def verification_rest_point(analysis: Analysis) -> tuple[float, float]:
     """Return an inert parchment-margin point that cannot obscure a hex."""
     scale = analysis.gui.scale
@@ -255,10 +297,10 @@ def verification_rest_point(analysis: Analysis) -> tuple[float, float]:
 
 
 def _slot_pixels(image: Image.Image, analysis: Analysis, slot: int) -> np.ndarray:
-    x, y = inventory_slot_center(analysis, slot)
     radius = 6 * analysis.gui.scale
-    pixels = np.asarray(image.convert("RGB"))
-    return pixels[int(y - radius):int(y + radius), int(x - radius):int(x + radius)]
+    return _center_pixels(
+        image, inventory_slot_center(analysis, slot), radius
+    )
 
 
 def slot_metrics(image: Image.Image, analysis: Analysis, slot: int) -> tuple[bool, float]:
@@ -343,42 +385,6 @@ def _research_completion_visible(before: Analysis, after: Analysis) -> bool:
     return roots_connected(set(before.roots), after.roots)
 
 
-def _research_completion_presentation_visible(
-    before: Analysis, after: Analysis
-) -> bool:
-    """Recognize a hidden completed grid without trusting any aspect labels."""
-    return _research_completion_presentation_status(before, after)[0]
-
-
-def _research_completion_presentation_status(
-    before: Analysis, after: Analysis
-) -> tuple[bool, int, bool]:
-    """Return completion, occupied-original count, and spatial connectivity."""
-    if len(before.roots) < 2:
-        return False, 0, False
-    original_roots = set(before.roots)
-    occupied = set(after.roots)
-    occupied_originals = len(original_roots & occupied)
-    start = next(iter(original_roots))
-    if start not in occupied:
-        return False, occupied_originals, False
-    visited = {start}
-    frontier = list(visited)
-    while frontier:
-        cell = frontier.pop()
-        for neighbor in cell.neighbors():
-            if neighbor in occupied and neighbor not in visited:
-                visited.add(neighbor)
-                frontier.append(neighbor)
-    spatially_connected = original_roots <= visited
-    complete = (
-        not after.free_cells
-        and occupied_originals == len(original_roots)
-        and spatially_connected
-    )
-    return complete, occupied_originals, spatially_connected
-
-
 def _placement_evidence(
     item: DetectedHex | None, aspect: str
 ) -> tuple[float, str]:
@@ -458,8 +464,8 @@ class LiveRunner:
             raise AutomationAbort("research GUI moved or resized during execution")
 
     def _verify_completed_note(self, before: Analysis) -> int:
-        """Require the completed-grid state without classifying each action."""
-        last_observation = "completed state was not visible"
+        """Require the table note to turn from parchment into a scroll."""
+        last_observation = "completed scroll was not visible"
         for attempt in range(1, 4):
             if attempt > 1:
                 logged_sleep(
@@ -468,27 +474,30 @@ class LiveRunner:
                     0.25,
                     attempt=attempt,
                 )
-            verify_path, _ = self.capture()
-            after: Analysis | None = None
+            _, image = self.capture()
             try:
                 with measured(
                     self.log,
-                    "vision.full_analysis",
-                    purpose="final_note_verification",
+                    "vision.locate_gui",
+                    purpose="final_note_scroll_verification",
                     attempt=attempt,
                 ):
-                    after = analyze_field_image(
-                        verify_path, self.minecraft, self.model_dir
+                    current = locate_gui(
+                        image,
+                        self.minecraft,
+                        scales=(before.gui.scale,),
+                        minimum_confidence=0.985,
                     )
-                complete, occupied_originals, spatially_connected = (
-                    _research_completion_presentation_status(
-                        before, after
+                if current.scale != before.gui.scale or math.dist(
+                    (current.x, current.y), (before.gui.x, before.gui.y)
+                ) > 3:
+                    raise AutomationAbort(
+                        "research GUI moved or resized during execution"
                     )
-                )
+                state, tan, dark = table_note_state(image, before)
+                complete = state == "completed"
                 last_observation = (
-                    f"roots={len(after.roots)}, free_hexes={len(after.free_cells)}, "
-                    f"occupied_originals={occupied_originals}/{len(before.roots)}, "
-                    f"spatially_connected={str(spatially_connected).lower()}"
+                    f"table_note={state}, tan={tan:.3f}, dark={dark:.3f}"
                 )
             except VisionError as error:
                 complete = False
@@ -514,7 +523,7 @@ class LiveRunner:
                 observation=last_observation,
             )
         raise RecoverableAutomationAbort(
-            "final note verification failed after 3 captures: "
+            "final note scroll verification failed after 3 captures: "
             f"{last_observation}"
         )
 

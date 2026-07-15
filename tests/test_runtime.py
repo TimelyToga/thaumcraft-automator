@@ -251,7 +251,6 @@ def test_execute_current_can_defer_all_field_inference_until_note_end(
         },
         palette,
     )
-    after = Analysis(tmp_path / "after.png", gui, {}, palette)
     plan = ResearchPlan(
         [Placement(first, "aer"), Placement(second, "ordo")],
         {"aer": 1, "ordo": 1},
@@ -268,17 +267,16 @@ def test_execute_current_can_defer_all_field_inference_until_note_end(
     runner._stable_gui = lambda expected: events.append("stable")
     runner._point = lambda pixel, source: pixel
     runner.capture = lambda: (tmp_path / "after.png", image)
-    analyses: list[Path] = []
-
-    def analyze(path: Path, *args) -> Analysis:
-        analyses.append(path)
-        return after
-
-    monkeypatch.setattr(runtime, "analyze_field_image", analyze)
+    final_checks: list[Image.Image] = []
+    monkeypatch.setattr(runtime, "locate_gui", lambda *args, **kwargs: gui)
     monkeypatch.setattr(
         runtime,
-        "_research_completion_presentation_status",
-        lambda *args: (True, 2, True),
+        "table_note_state",
+        lambda checked, analysis: (
+            final_checks.append(checked) or "completed",
+            0.20,
+            0.65,
+        ),
     )
     monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
 
@@ -286,7 +284,7 @@ def test_execute_current_can_defer_all_field_inference_until_note_end(
 
     assert events.count("stable") == 2
     assert events.count("right") == 2
-    assert analyses == [tmp_path / "after.png"]
+    assert final_checks == [image]
     assert events[-1] == "release"
 
 
@@ -295,7 +293,6 @@ def test_final_note_verification_retries_then_remains_fail_closed(
 ) -> None:
     gui = GuiLocation(100, 200, 3, 0.999, 388, 305)
     before = Analysis(tmp_path / "before.png", gui, {}, {})
-    after = Analysis(tmp_path / "after.png", gui, {}, {})
     runner = object.__new__(runtime.LiveRunner)
     runner.minecraft = tmp_path
     runner.model_dir = tmp_path
@@ -305,17 +302,17 @@ def test_final_note_verification_retries_then_remains_fail_closed(
         captures.append(len(captures) + 1) or tmp_path / "after.png",
         Image.new("RGB", (1200, 900)),
     )
-    monkeypatch.setattr(runtime, "analyze_field_image", lambda *args: after)
+    monkeypatch.setattr(runtime, "locate_gui", lambda *args, **kwargs: gui)
     monkeypatch.setattr(
         runtime,
-        "_research_completion_presentation_status",
-        lambda *args: (False, 0, False),
+        "table_note_state",
+        lambda *args: ("pending", 0.45, 0.15),
     )
     monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
 
     with pytest.raises(
         runtime.RecoverableAutomationAbort,
-        match="final note verification failed after 3 captures",
+        match="final note scroll verification failed after 3 captures",
     ):
         runner._verify_completed_note(before)
 
@@ -375,55 +372,6 @@ def test_research_completion_requires_hidden_grid_preserved_roots_and_connection
 
     completed.hexes.pop(bridge)
     assert not runtime._research_completion_visible(before, completed)
-
-
-def test_final_completion_uses_hidden_grid_and_spatial_not_semantic_connection(
-    tmp_path: Path,
-) -> None:
-    gui = GuiLocation(100, 200, 3, 0.999, 388, 305)
-    aer = Cell(-1, 0)
-    bridge = Cell(0, 0)
-    ignis = Cell(1, 0)
-    before = Analysis(
-        tmp_path / "before.png",
-        gui,
-        {
-            aer: DetectedHex(aer, "aer", 0.99, 450, 600),
-            bridge: DetectedHex(bridge, "free_hex", 0.99, 500, 600),
-            ignis: DetectedHex(ignis, "ignis", 0.99, 550, 600),
-        },
-        {},
-    )
-    confused_but_complete = Analysis(
-        tmp_path / "completed.png",
-        gui,
-        {
-            aer: DetectedHex(aer, "ordo", 0.97, 450, 600),
-            bridge: DetectedHex(bridge, "cognitio", 0.97, 500, 600),
-            ignis: DetectedHex(ignis, "ignis", 0.97, 550, 600),
-        },
-        {},
-    )
-
-    assert not runtime._research_completion_visible(
-        before, confused_but_complete
-    )
-    assert runtime._research_completion_presentation_visible(
-        before, confused_but_complete
-    )
-
-    confused_but_complete.hexes[Cell(0, 1)] = DetectedHex(
-        Cell(0, 1), "free_hex", 0.99, 500, 650
-    )
-    assert not runtime._research_completion_presentation_visible(
-        before, confused_but_complete
-    )
-
-    confused_but_complete.hexes.pop(Cell(0, 1))
-    confused_but_complete.hexes.pop(aer)
-    assert not runtime._research_completion_presentation_visible(
-        before, confused_but_complete
-    )
 
 
 def test_execute_current_stops_when_completed_grid_hides_final_placement(

@@ -120,6 +120,6 @@ deferred until the complete plan has been entered. The final state must match
 Research Tweaks' completed-note presentation; otherwise the attempt remains a
 recoverable failure. The mode can therefore tolerate intermediate aspect-class
 confusion without silently declaring an unsolved note successful. Completion
-requires no detected free hexes, every original root position still occupied,
-and a spatially connected occupied component containing all those positions;
-the aspect identities themselves are deliberately ignored.
+is read directly from the table's item slot: the high-tan pending parchment
+must become the dark completed scroll. GUI template localization is retained,
+but the field and palette models are not invoked for this final decision.
