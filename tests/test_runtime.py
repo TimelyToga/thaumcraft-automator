@@ -20,7 +20,7 @@ def test_capture_refuses_wallpaper_only_permission_state(
 
 
 def test_capture_uses_main_display_after_delay(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(runtime, "screen_recording_allowed", lambda: True)
     delays: list[float] = []
@@ -35,6 +35,20 @@ def test_capture_uses_main_display_after_delay(
     assert runtime.capture_main(output, delay=3.0) == output
     assert delays == [3.0]
     assert commands == [["screencapture", "-x", "-m", str(output)]]
+    assert "Checking macOS Screen Recording permission" in capsys.readouterr().out
+
+
+def test_internal_capture_keeps_permission_preflight_quiet(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(runtime, "screen_recording_allowed", lambda: True)
+    monkeypatch.setattr(runtime.subprocess, "run", lambda *args, **kwargs: None)
+
+    runtime.capture_main(tmp_path / "verification.png", announce_permission=False)
+
+    assert capsys.readouterr().out == ""
 
 
 def test_capture_timeout_becomes_a_clear_abort(

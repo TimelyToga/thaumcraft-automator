@@ -171,8 +171,14 @@ def _terminal_name() -> str:
     }.get(value, value)
 
 
-def capture_main(output: Path, delay: float = 0.0) -> Path:
-    print("Checking macOS Screen Recording permission...", flush=True)
+def capture_main(
+    output: Path,
+    delay: float = 0.0,
+    *,
+    announce_permission: bool = True,
+) -> Path:
+    if announce_permission:
+        print("Checking macOS Screen Recording permission...", flush=True)
     if not screen_recording_allowed():
         terminal = _terminal_name()
         raise AutomationAbort(
@@ -278,7 +284,10 @@ class LiveRunner:
 
     def capture(self) -> tuple[Path, Image.Image]:
         self.capture_number += 1
-        path = capture_main(self.cache / f"capture-{self.capture_number:03d}.png")
+        path = capture_main(
+            self.cache / f"capture-{self.capture_number:03d}.png",
+            announce_permission=False,
+        )
         return path, Image.open(path).convert("RGB")
 
     def _point(self, pixel: tuple[float, float], image: Image.Image) -> tuple[float, float]:
