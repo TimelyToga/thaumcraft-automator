@@ -14,6 +14,7 @@ Observed correct locations include:
 
 | Fixture family | GUI scale | Result |
 |---|---:|---|
+| `research1-crop`, `research1-full` | 3 | same note localized in cropped and full-screen forms |
 | `research2`–`research5` full window | 3 | exact table origin, confidence about 0.9975 |
 | `research5_sm`, `research5_xs` | 3 | exact resized-window origin, confidence about 0.9975 |
 | `research5_guiscale2` | 2 | correct scale and origin |
@@ -45,4 +46,3 @@ Run the suite with the downloaded model directory:
 THAUM_AUTO_TEST_MODELS="$HOME/.cache/thaumcraft-automator/models/v1.2.1" \
   uv run pytest
 ```
-

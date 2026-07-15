@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from thaumcraft_automator.solver import solve
+from thaumcraft_automator.vision import analyze_image, discover_minecraft, locate_gui
+
+
+ROOT = Path(__file__).parents[1]
+SCREENSHOTS = ROOT / "screenshots"
+MODEL_DIR = Path(os.environ.get("THAUM_AUTO_TEST_MODELS", "__models_not_configured__"))
+
+
+def fixture_files() -> list[Path]:
+    return sorted(SCREENSHOTS.glob("*.png"))
+
+
+@pytest.mark.parametrize("screenshot", fixture_files(), ids=lambda path: path.name)
+def test_localizes_every_window_size_and_gui_scale(screenshot: Path) -> None:
+    minecraft = discover_minecraft()
+    with Image.open(screenshot) as image:
+        gui = locate_gui(image, minecraft)
+    expected = 2 if "guiscale2" in screenshot.name else (
+        4 if "guiscale4" in screenshot.name else 3
+    )
+    assert gui.scale == expected
+    assert gui.confidence >= 0.997
+
+
+@pytest.mark.parametrize("screenshot", fixture_files(), ids=lambda path: path.name)
+def test_models_and_solver_replay_every_fixture(screenshot: Path) -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    analysis = analyze_image(screenshot, discover_minecraft(), MODEL_DIR)
+    plan = solve(analysis)
+    assert len(analysis.roots) >= 3
+    assert len(analysis.palette) >= 55
+    assert plan.connected_roots == len(analysis.roots)
+    assert 1 <= len(plan.placements) <= 20
+
+
+def test_research5_roots_are_stable_across_resizing_and_gui_scales() -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    fixtures = [path for path in fixture_files() if path.stem.startswith("research5")]
+    root_sets = [
+        set(analyze_image(path, discover_minecraft(), MODEL_DIR).roots.values())
+        for path in fixtures
+    ]
+    assert root_sets
+    assert all(roots == {"arbor", "instrumentum", "praecantatio"} for roots in root_sets)
+
