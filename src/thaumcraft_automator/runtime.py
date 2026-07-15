@@ -189,7 +189,8 @@ def capture_main(
         )
     if delay > 0:
         print(
-            f"Capturing in {delay:g} seconds; make the research table visible now...",
+            f"Capturing in {delay:g} seconds; make the research table visible and "
+            "park the cursor outside its GUI now...",
             flush=True,
         )
         time.sleep(delay)
@@ -249,13 +250,22 @@ def slot_metrics(image: Image.Image, analysis: Analysis, slot: int) -> tuple[boo
     return occupied, tan
 
 
-def find_pending_notes(image: Image.Image, analysis: Analysis) -> list[int]:
+def classify_input_notes(
+    image: Image.Image, analysis: Analysis
+) -> tuple[list[int], list[int]]:
     pending: list[int] = []
+    completed: list[int] = []
     bad: list[int] = []
     for slot in range(18):
         occupied, tan = slot_metrics(image, analysis, slot)
-        if occupied and tan >= 0.15:
+        # At GUI scale 3, live uncompleted parchment notes measured 0.461 tan
+        # coverage while completed blue/dark notes measured 0.204. Keep a wide
+        # deadband so interrupted batches can safely resume without reloading
+        # their completed source-slot notes.
+        if occupied and tan >= 0.35:
             pending.append(slot)
+        elif occupied and tan >= 0.15:
+            completed.append(slot)
         elif occupied:
             bad.append(slot)
     if bad:
@@ -264,7 +274,11 @@ def find_pending_notes(image: Image.Image, analysis: Analysis) -> list[int]:
             + ", ".join(map(str, bad))
             + "; use only the top two inventory rows for pending notes"
         )
-    return pending
+    return pending, completed
+
+
+def find_pending_notes(image: Image.Image, analysis: Analysis) -> list[int]:
+    return classify_input_notes(image, analysis)[0]
 
 
 def find_output_slot(image: Image.Image, analysis: Analysis) -> int:
@@ -382,6 +396,10 @@ class LiveRunner:
         self.mouse.click(table)
         self.mouse.click(source)
         self.mouse.click(table)
+        # The last click leaves the cursor over the new note and opens a large
+        # tooltip across the aspect palette. Clear it before analyzing the next
+        # note, just as placement verification clears hex hover overlays.
+        self.mouse.move(self._point(verification_rest_point(analysis), image))
         time.sleep(0.75)
 
     def move_final_to_output(

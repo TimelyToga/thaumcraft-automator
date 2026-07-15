@@ -146,3 +146,32 @@ def test_execute_current_parks_cursor_before_verification(
     capture_index = events.index(("capture",))
     assert events[capture_index - 1] == ("move", rest)
     assert rest != (analysis.hexes[cells[-1]].x, analysis.hexes[cells[-1]].y)
+
+
+def test_note_swap_parks_cursor_before_next_analysis(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[tuple[str, tuple[float, float]]] = []
+
+    class FakeMouse:
+        def click(self, point: tuple[float, float]) -> None:
+            events.append(("click", point))
+
+        def move(self, point: tuple[float, float]) -> None:
+            events.append(("move", point))
+
+    analysis = Analysis(
+        tmp_path / "swap.png",
+        GuiLocation(100, 200, 3, 0.999, 388, 305),
+        {},
+        {},
+    )
+    runner = object.__new__(runtime.LiveRunner)
+    runner.mouse = FakeMouse()
+    runner._point = lambda pixel, source: pixel
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
+
+    runner.swap_completed_for_next(Image.new("RGB", (1200, 900)), analysis, 4)
+
+    assert events[-1] == ("move", runtime.verification_rest_point(analysis))
+    assert [event for event, _ in events] == ["click", "click", "click", "move"]

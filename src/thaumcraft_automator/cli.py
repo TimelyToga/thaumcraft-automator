@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image
 
 from .models import default_model_dir, install_models
-from .runtime import AutomationAbort, LiveRunner, capture_main, find_pending_notes
+from .runtime import AutomationAbort, LiveRunner, capture_main, classify_input_notes
 from .solver import SolverError, solve
 from .vision import VisionError, analyze_image, discover_minecraft, draw_overlay
 
@@ -159,17 +159,19 @@ def command_run(args: argparse.Namespace) -> int:
     plan = solve(analysis)
     draw_overlay(capture, analysis, args.artifacts / "preview-overlay.png", plan)
     with Image.open(capture) as opened:
-        pending = find_pending_notes(opened.convert("RGB"), analysis)
+        pending, completed = classify_input_notes(opened.convert("RGB"), analysis)
     preview = {
         "analysis": analysis.to_dict(),
         "plan": plan.to_dict(),
         "pending_note_slots": pending,
+        "completed_note_slots": completed,
         "batch_note_count": 1 + len(pending),
     }
     (args.artifacts / "preview.json").write_text(json.dumps(preview, indent=2) + "\n")
     print(
         f"preview: scale={analysis.gui.scale}, roots={len(analysis.roots)}, "
-        f"placements={len(plan.placements)}, pending={len(pending)}"
+        f"placements={len(plan.placements)}, pending={len(pending)}, "
+        f"completed={len(completed)}"
     )
     print(f"inspect {args.artifacts / 'preview-overlay.png'}")
     if not args.execute:

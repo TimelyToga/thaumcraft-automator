@@ -62,6 +62,22 @@ to an empty parchment margin after releasing the drag and before capturing.
 `live-batch-before-ordo.png` and `live-batch-hovered-ordo.png` preserve the
 before/after evidence, and a runtime test locks the move-before-capture order.
 
+## 2026-07-14: multi-note batch and swap tooltip
+
+The next live batch completely solved notes 1 and 2, reaching zero-placement
+connected boards with 11 and 12 detected aspects. After the second three-click
+note swap, the cursor remained on the table note slot and its large tooltip
+covered the upper-right palette. The untouched third note had four roots, but
+only 46 palette entries remained trusted, so the solver correctly refused to
+invent a bridge. Reusing the unobscured 58-entry palette from the immediately
+preceding capture produces a valid nine-placement plan for that same field.
+
+Swaps now park the cursor on the inert parchment margin before capturing the
+next note. Resume classification also separates the two completed dark notes
+(live tan coverage `0.204`) from the four pending parchment notes (`0.461`), so
+an interrupted batch does not queue completed notes again. The three states are
+preserved under `screenshots/regressions/` and covered by replay tests.
+
 Run the suite with the downloaded model directory:
 
 ```bash

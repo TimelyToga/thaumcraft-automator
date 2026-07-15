@@ -112,6 +112,7 @@ If auto-discovery selects the wrong retained Prism instance, add
 - GUI scales 2, 3, and 4; scale 3 receives the strictest live support
 - thirteen supplied/live screenshots across 1040×859, 1155×1034, 2116×1210,
   3440×1440, and 3552×1527
+- three additional guarded-batch state captures under `screenshots/regressions/`
 
 See [docs/DESIGN.md](docs/DESIGN.md) and
 [experiments/README.md](experiments/README.md) for the architecture, evidence,
