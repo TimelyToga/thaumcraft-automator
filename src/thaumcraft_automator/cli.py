@@ -102,6 +102,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--current-only", action="store_true",
         help="solve only the note already in the table (batch is the default)",
     )
+    run.add_argument(
+        "--verify-at-end",
+        "--final-verification-only",
+        dest="final_verification_only",
+        action="store_true",
+        help=(
+            "skip intermediate aspect classification and require only the "
+            "completed-note state after the full plan"
+        ),
+    )
     run.add_argument("--max-notes", type=int, default=19)
     run.add_argument("--delay", type=float, default=0.14)
     run.add_argument(
@@ -295,7 +305,14 @@ def _command_run(args: argparse.Namespace, log: RunLog, attempt: int = 1) -> int
         args.allow_other_scale,
         log=log,
         capture_dir=log.directory / "captures" / f"attempt-{attempt:03d}",
+        final_verification_only=args.final_verification_only,
     )
+    if args.final_verification_only:
+        print(
+            "End-only verification enabled: executing the complete plan before "
+            "checking that the note is solved.",
+            flush=True,
+        )
     if args.current_only:
         print(
             "About to solve the current note. Move the mouse to any screen corner "
@@ -354,6 +371,7 @@ def command_run(args: argparse.Namespace) -> int:
         {
             "execute": args.execute,
             "current_only": args.current_only,
+            "final_verification_only": args.final_verification_only,
             "max_notes": args.max_notes,
             "mouse_delay_seconds": args.delay,
             "initial_capture_delay_seconds": args.capture_delay,

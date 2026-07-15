@@ -9,7 +9,12 @@ from PIL import Image
 from thaumcraft_automator.runtime import classify_input_notes
 from thaumcraft_automator.solver import solve
 from thaumcraft_automator.types import Analysis
-from thaumcraft_automator.vision import analyze_image, discover_minecraft, locate_gui
+from thaumcraft_automator.vision import (
+    analyze_field_image,
+    analyze_image,
+    discover_minecraft,
+    locate_gui,
+)
 
 
 ROOT = Path(__file__).parents[1]
@@ -183,6 +188,11 @@ def test_live_completed_grid_and_hovered_hex_regressions() -> None:
         discover_minecraft(),
         MODEL_DIR,
     )
+    field_only_completed = analyze_field_image(
+        regressions / "live-batch-completed-aer-grid-hidden.png",
+        discover_minecraft(),
+        MODEL_DIR,
+    )
     before_completed = analyze_image(
         regressions / "live-batch-before-completed-aer.png",
         discover_minecraft(),
@@ -196,6 +206,10 @@ def test_live_completed_grid_and_hovered_hex_regressions() -> None:
 
     assert not completed.free_cells
     assert runtime._research_completion_visible(before_completed, completed)
+    assert not field_only_completed.palette
+    assert runtime._research_completion_presentation_visible(
+        before_completed, field_only_completed
+    )
     assert hovered.hexes[Cell(0, 2)].kind == "free_hex"
     assert hovered.hexes[Cell(0, 2)].confidence >= 0.30
     assert len(solve(hovered).placements) == 6

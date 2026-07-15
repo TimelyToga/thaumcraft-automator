@@ -342,6 +342,21 @@ def analyze_image(
     return Analysis(image_path, gui, field, palette, field_warnings + palette_warnings)
 
 
+def analyze_field_image(
+    image_path: Path,
+    minecraft: Path,
+    model_dir: Path | None = None,
+) -> Analysis:
+    """Analyze only the research field, without unrelated palette inference."""
+    image_path = image_path.expanduser().resolve()
+    with Image.open(image_path) as opened:
+        image = opened.convert("RGB")
+    gui = locate_gui(image, minecraft)
+    models = model_dir or default_model_dir()
+    field, warnings = _detect_field(image, gui, Detector(FIELD_MODEL, models))
+    return Analysis(image_path, gui, field, {}, warnings)
+
+
 def draw_overlay(
     image_path: Path,
     analysis: Analysis,

@@ -214,6 +214,114 @@ def test_execute_current_recaptures_without_reclicking_transient_icon(
     assert events.count("up") == 1
 
 
+def test_execute_current_can_defer_all_field_inference_until_note_end(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[str] = []
+
+    class FakeMouse:
+        def move(self, point: tuple[float, float]) -> None:
+            events.append("move")
+
+        def down(self) -> None:
+            events.append("down")
+
+        def right(self) -> None:
+            events.append("right")
+
+        def up(self) -> None:
+            events.append("up")
+
+        def emergency_release(self) -> None:
+            events.append("release")
+
+    first = Cell(0, 0)
+    second = Cell(1, 0)
+    gui = GuiLocation(100, 200, 3, 0.999, 388, 305)
+    palette = {
+        "aer": PaletteEntry("aer", 10, 0.99, 150, 250, "left", 0, 0),
+        "ordo": PaletteEntry("ordo", 10, 0.99, 200, 250, "left", 1, 0),
+    }
+    before = Analysis(
+        tmp_path / "before.png",
+        gui,
+        {
+            first: DetectedHex(first, "free_hex", 0.99, 500, 600),
+            second: DetectedHex(second, "free_hex", 0.99, 550, 600),
+        },
+        palette,
+    )
+    after = Analysis(tmp_path / "after.png", gui, {}, palette)
+    plan = ResearchPlan(
+        [Placement(first, "aer"), Placement(second, "ordo")],
+        {"aer": 1, "ordo": 1},
+        2,
+    )
+    image = Image.new("RGB", (1200, 900))
+    runner = object.__new__(runtime.LiveRunner)
+    runner.mouse = FakeMouse()
+    runner.minecraft = tmp_path
+    runner.model_dir = tmp_path
+    runner.allow_other_scale = False
+    runner.final_verification_only = True
+    runner.log = None
+    runner._stable_gui = lambda expected: events.append("stable")
+    runner._point = lambda pixel, source: pixel
+    runner.capture = lambda: (tmp_path / "after.png", image)
+    analyses: list[Path] = []
+
+    def analyze(path: Path, *args) -> Analysis:
+        analyses.append(path)
+        return after
+
+    monkeypatch.setattr(runtime, "analyze_field_image", analyze)
+    monkeypatch.setattr(
+        runtime,
+        "_research_completion_presentation_visible",
+        lambda *args: True,
+    )
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
+
+    runner.execute_current(image, before, plan)
+
+    assert events.count("stable") == 2
+    assert events.count("right") == 2
+    assert analyses == [tmp_path / "after.png"]
+    assert events[-1] == "release"
+
+
+def test_final_note_verification_retries_then_remains_fail_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    gui = GuiLocation(100, 200, 3, 0.999, 388, 305)
+    before = Analysis(tmp_path / "before.png", gui, {}, {})
+    after = Analysis(tmp_path / "after.png", gui, {}, {})
+    runner = object.__new__(runtime.LiveRunner)
+    runner.minecraft = tmp_path
+    runner.model_dir = tmp_path
+    runner.log = None
+    captures: list[int] = []
+    runner.capture = lambda: (
+        captures.append(len(captures) + 1) or tmp_path / "after.png",
+        Image.new("RGB", (1200, 900)),
+    )
+    monkeypatch.setattr(runtime, "analyze_field_image", lambda *args: after)
+    monkeypatch.setattr(
+        runtime,
+        "_research_completion_presentation_visible",
+        lambda *args: False,
+    )
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(
+        runtime.RecoverableAutomationAbort,
+        match="final note verification failed after 3 captures",
+    ):
+        runner._verify_completed_note(before)
+
+    assert captures == [1, 2, 3]
+
+
 def test_placement_evidence_accepts_expected_secondary_candidate() -> None:
     item = DetectedHex(
         Cell(0, 2),
@@ -267,6 +375,49 @@ def test_research_completion_requires_hidden_grid_preserved_roots_and_connection
 
     completed.hexes.pop(bridge)
     assert not runtime._research_completion_visible(before, completed)
+
+
+def test_final_completion_uses_hidden_grid_and_spatial_not_semantic_connection(
+    tmp_path: Path,
+) -> None:
+    gui = GuiLocation(100, 200, 3, 0.999, 388, 305)
+    aer = Cell(-1, 0)
+    bridge = Cell(0, 0)
+    ignis = Cell(1, 0)
+    before = Analysis(
+        tmp_path / "before.png",
+        gui,
+        {
+            aer: DetectedHex(aer, "aer", 0.99, 450, 600),
+            bridge: DetectedHex(bridge, "free_hex", 0.99, 500, 600),
+            ignis: DetectedHex(ignis, "ignis", 0.99, 550, 600),
+        },
+        {},
+    )
+    confused_but_complete = Analysis(
+        tmp_path / "completed.png",
+        gui,
+        {
+            aer: DetectedHex(aer, "aer", 0.97, 450, 600),
+            bridge: DetectedHex(bridge, "cognitio", 0.97, 500, 600),
+            ignis: DetectedHex(ignis, "ignis", 0.97, 550, 600),
+        },
+        {},
+    )
+
+    assert not runtime._research_completion_visible(
+        before, confused_but_complete
+    )
+    assert runtime._research_completion_presentation_visible(
+        before, confused_but_complete
+    )
+
+    confused_but_complete.hexes[Cell(0, 1)] = DetectedHex(
+        Cell(0, 1), "free_hex", 0.99, 500, 650
+    )
+    assert not runtime._research_completion_presentation_visible(
+        before, confused_but_complete
+    )
 
 
 def test_execute_current_stops_when_completed_grid_hides_final_placement(

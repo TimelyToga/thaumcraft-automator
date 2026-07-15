@@ -16,6 +16,16 @@ from thaumcraft_automator.types import (
 )
 
 
+def test_verify_at_end_flag_and_long_alias() -> None:
+    short = cli.build_parser().parse_args(["run", "--verify-at-end"])
+    long = cli.build_parser().parse_args(
+        ["run", "--final-verification-only"]
+    )
+
+    assert short.final_verification_only
+    assert long.final_verification_only
+
+
 def test_dry_run_writes_durable_log_and_initial_artifacts(
     monkeypatch, tmp_path: Path
 ) -> None:

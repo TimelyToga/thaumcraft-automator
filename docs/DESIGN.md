@@ -113,3 +113,10 @@ before solving, so even a solver failure retains its input. Execution frames
 are retained in the same ignored artifact directory, allowing a later
 optimization to be based on measured bottlenecks without weakening the
 fail-closed checks.
+
+`--verify-at-end` is an explicit alternative verification policy. GUI position
+checks and mouse fail-safes remain active, but post-placement field inference is
+deferred until the complete plan has been entered. The final state must match
+Research Tweaks' completed-note presentation; otherwise the attempt remains a
+recoverable failure. The mode can therefore tolerate intermediate aspect-class
+confusion without silently declaring an unsolved note successful.

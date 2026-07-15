@@ -15,7 +15,13 @@ from .models import default_model_dir
 from .solver import roots_connected, solve
 from .telemetry import RunLog, logged_sleep, measured
 from .types import Analysis, Cell, DetectedHex, Placement, ResearchPlan
-from .vision import analyze_image, discover_minecraft, locate_gui
+from .vision import (
+    VisionError,
+    analyze_field_image,
+    analyze_image,
+    discover_minecraft,
+    locate_gui,
+)
 
 
 class AutomationAbort(RuntimeError):
@@ -337,6 +343,32 @@ def _research_completion_visible(before: Analysis, after: Analysis) -> bool:
     return roots_connected(set(before.roots), after.roots)
 
 
+def _research_completion_presentation_visible(
+    before: Analysis, after: Analysis
+) -> bool:
+    """Recognize a hidden completed grid without trusting placed aspect labels."""
+    if len(before.roots) < 2 or after.free_cells:
+        return False
+    original_roots = set(before.roots)
+    for cell, aspect in before.roots.items():
+        item = after.hexes.get(cell)
+        if (
+            item is None
+            or item.confidence_for(aspect) < ORIGINAL_ROOT_VERIFICATION_CONFIDENCE
+        ):
+            return False
+    occupied = set(after.roots)
+    visited = {next(iter(original_roots))}
+    frontier = list(visited)
+    while frontier:
+        cell = frontier.pop()
+        for neighbor in cell.neighbors():
+            if neighbor in occupied and neighbor not in visited:
+                visited.add(neighbor)
+                frontier.append(neighbor)
+    return original_roots <= visited
+
+
 def _placement_evidence(
     item: DetectedHex | None, aspect: str
 ) -> tuple[float, str]:
@@ -358,6 +390,7 @@ class LiveRunner:
         allow_other_scale: bool = False,
         log: RunLog | None = None,
         capture_dir: Path | None = None,
+        final_verification_only: bool = False,
     ):
         self.minecraft = discover_minecraft(minecraft)
         self.model_dir = model_dir or default_model_dir()
@@ -368,6 +401,7 @@ class LiveRunner:
         )
         self.mouse = MouseController(self.cache, delay, log)
         self.allow_other_scale = allow_other_scale
+        self.final_verification_only = final_verification_only
         self.capture_number = 0
 
     def capture(self) -> tuple[Path, Image.Image]:
@@ -413,6 +447,63 @@ class LiveRunner:
         ) > 3:
             raise AutomationAbort("research GUI moved or resized during execution")
 
+    def _verify_completed_note(self, before: Analysis) -> int:
+        """Require the completed-grid state without classifying each action."""
+        last_observation = "completed state was not visible"
+        for attempt in range(1, 4):
+            if attempt > 1:
+                logged_sleep(
+                    self.log,
+                    "delay.final_verification_retry",
+                    0.25,
+                    attempt=attempt,
+                )
+            verify_path, _ = self.capture()
+            after: Analysis | None = None
+            try:
+                with measured(
+                    self.log,
+                    "vision.full_analysis",
+                    purpose="final_note_verification",
+                    attempt=attempt,
+                ):
+                    after = analyze_field_image(
+                        verify_path, self.minecraft, self.model_dir
+                    )
+                complete = _research_completion_presentation_visible(
+                    before, after
+                )
+                last_observation = (
+                    f"roots={len(after.roots)}, free_hexes={len(after.free_cells)}"
+                )
+            except VisionError as error:
+                complete = False
+                last_observation = str(error)
+            if self.log is not None:
+                self.log.event(
+                    "note.final_verification.observed",
+                    attempt=attempt,
+                    complete=complete,
+                    observation=last_observation,
+                )
+            if complete:
+                if self.log is not None:
+                    self.log.event(
+                        "note.final_verification.verified",
+                        attempt=attempt,
+                    )
+                return attempt
+        if self.log is not None:
+            self.log.event(
+                "note.final_verification.failed",
+                attempts=3,
+                observation=last_observation,
+            )
+        raise RecoverableAutomationAbort(
+            "final note verification failed after 3 captures: "
+            f"{last_observation}"
+        )
+
     def execute_current(
         self,
         image: Image.Image,
@@ -426,6 +517,9 @@ class LiveRunner:
                 raise AutomationAbort(f"trusted palette count changed for {aspect}")
         completed: dict[Cell, str] = {}
         research_complete = False
+        final_verification_only = getattr(
+            self, "final_verification_only", False
+        )
         try:
             # Spatial validity is incremental. A later occurrence of the same
             # aspect may depend on intervening placements, so global grouping
@@ -461,6 +555,21 @@ class LiveRunner:
                 # verification screenshot.
                 self.mouse.move(self._point(verification_rest_point(analysis), image))
                 logged_sleep(self.log, "delay.hover_settle", 0.35, aspect=aspect)
+
+                if final_verification_only:
+                    for placement in placements:
+                        completed[placement.cell] = placement.aspect
+                    if self.log is not None:
+                        self.log.event(
+                            "placement_run.verification_deferred",
+                            run=run_index,
+                            aspect=aspect,
+                            placements=len(placements),
+                            duration_seconds=round(
+                                time.perf_counter() - run_started, 6
+                            ),
+                        )
+                    continue
 
                 verified: Analysis | None = None
                 mismatches: list[tuple[Placement, str]] = []
@@ -586,6 +695,15 @@ class LiveRunner:
                     )
                 if research_complete:
                     break
+            if final_verification_only:
+                attempts = self._verify_completed_note(analysis)
+                research_complete = True
+                if self.log is not None:
+                    self.log.event(
+                        "note.final_verification.completed",
+                        attempts=attempts,
+                        planned_placements=len(plan.placements),
+                    )
             final_assignment = dict(analysis.roots) | completed
             if not research_complete and not roots_connected(
                 set(analysis.roots), final_assignment

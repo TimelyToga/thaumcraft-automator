@@ -107,6 +107,14 @@ next one. The final completed note goes to the empty bottom-row slot. Use
 `--max-notes N` to cap a batch or `--current-only` to leave the completed current
 note in the table.
 
+If intermediate aspect classification is unreliable for a particular note,
+add `--verify-at-end` (also accepted as `--final-verification-only`). This still
+checks that the GUI has not moved before every input run, but it executes the
+entire planned path without asking the field model to recognize each newly
+placed aspect. It then requires the Research Tweaks completed-note state before
+swapping to the next note. This trades earlier failure detection for tolerance
+of overlapped or visually confused aspect icons.
+
 By default, live runs are optimistic about transient perception failures. If
 GUI localization, field/palette detection, path generation, or post-click
 verification fails in one frame, the program makes up to three bounded
@@ -141,6 +149,7 @@ thaum-auto replay DIRECTORY      solve all PNG fixtures with overlays/report
 thaum-auto build-dataset         crop action-labeled temporal training pairs
 thaum-auto run                    capture and preview; no input by default
 thaum-auto run --execute          guarded batch execution
+thaum-auto run --execute --verify-at-end  verify only completed notes
 thaum-auto run --execute --non-optimistic  disable fresh-state recovery
 ```
 
