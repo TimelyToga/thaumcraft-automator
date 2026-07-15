@@ -25,7 +25,7 @@ func post(_ type: CGEventType, _ button: CGMouseButton, _ point: CGPoint) {
 }
 
 guard CommandLine.arguments.count >= 2 else {
-    fputs("usage: mousectl trusted|screen|position|move|drag|down|up|click|right [x y]\n", stderr)
+    fputs("usage: mousectl trusted|recording|screen|position|move|drag|down|up|click|right [x y]\n", stderr)
     exit(64)
 }
 
@@ -33,6 +33,8 @@ let command = CommandLine.arguments[1]
 switch command {
 case "trusted":
     print(AXIsProcessTrusted() ? "yes" : "no")
+case "recording":
+    print(CGPreflightScreenCaptureAccess() ? "yes" : "no")
 case "screen":
     let display = CGMainDisplayID()
     let bounds = CGDisplayBounds(display)
@@ -61,4 +63,3 @@ default:
     fputs("unknown command: \(command)\n", stderr)
     exit(64)
 }
-

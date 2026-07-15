@@ -64,6 +64,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--max-notes", type=int, default=19)
     run.add_argument("--delay", type=float, default=0.14)
+    run.add_argument(
+        "--capture-delay", type=float, default=3.0,
+        help="seconds to focus Minecraft before the initial screenshot",
+    )
     run.add_argument("--allow-other-scale", action="store_true")
     run.add_argument("--artifacts", type=_path, default=Path("artifacts/live"))
     return parser
@@ -143,7 +147,11 @@ def command_replay(args: argparse.Namespace) -> int:
 def command_run(args: argparse.Namespace) -> int:
     minecraft = discover_minecraft(args.instance)
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    capture = capture_main(args.artifacts / "preview.png")
+    # Avoid leaving a stale overlay or wallpaper capture that appears to belong
+    # to a failed run.
+    for generated in ("preview.png", "preview-overlay.png", "preview.json"):
+        (args.artifacts / generated).unlink(missing_ok=True)
+    capture = capture_main(args.artifacts / "preview.png", args.capture_delay)
     analysis = analyze_image(capture, minecraft, args.model_dir)
     plan = solve(analysis)
     draw_overlay(capture, analysis, args.artifacts / "preview-overlay.png", plan)
@@ -205,4 +213,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

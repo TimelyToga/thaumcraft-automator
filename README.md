@@ -31,6 +31,13 @@ To inspect a fresh in-game note without sending input:
 uv run thaum-auto run
 ```
 
+The command waits three seconds before its first capture so you can focus
+Minecraft and expose the research table. On macOS, enable the terminal app that
+launches `thaum-auto` under **System Settings → Privacy & Security → Screen &
+System Audio Recording**, then fully quit and reopen that terminal. Without
+this permission macOS returns the desktop wallpaper while deliberately hiding
+the Java/Minecraft window; the tool detects that condition before analysis.
+
 This writes `artifacts/live/preview-overlay.png` and `preview.json`. Confirm the
 roots, numbered magenta placements, and aspect names before enabling input.
 

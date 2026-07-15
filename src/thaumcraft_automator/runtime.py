@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ctypes
 import math
+import os
 import subprocess
 import time
 from collections import defaultdict
@@ -129,7 +131,77 @@ class MouseController:
                 pass
 
 
-def capture_main(output: Path) -> Path:
+def screen_recording_allowed() -> bool:
+    """Return whether macOS will include application windows in screenshots."""
+    if sys_platform() != "darwin":
+        return True
+    try:
+        core_graphics = ctypes.CDLL(
+            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+        )
+        preflight = core_graphics.CGPreflightScreenCaptureAccess
+        preflight.argtypes = []
+        preflight.restype = ctypes.c_bool
+        return bool(preflight())
+    except (AttributeError, OSError):
+        # The API was added in macOS 10.15. Do not block older systems solely
+        # because the preflight function is unavailable.
+        return True
+
+
+def request_screen_recording_access() -> bool:
+    """Ask macOS to show its Screen Recording consent prompt."""
+    if sys_platform() != "darwin":
+        return True
+    try:
+        core_graphics = ctypes.CDLL(
+            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+        )
+        request = core_graphics.CGRequestScreenCaptureAccess
+        request.argtypes = []
+        request.restype = ctypes.c_bool
+        return bool(request())
+    except (AttributeError, OSError):
+        return False
+
+
+def sys_platform() -> str:
+    # Kept behind a function so the permission behavior is testable without
+    # changing process-global sys.platform.
+    import sys
+    return sys.platform
+
+
+def _terminal_name() -> str:
+    value = os.environ.get("TERM_PROGRAM", "your terminal app")
+    return {
+        "Apple_Terminal": "Terminal",
+        "iTerm.app": "iTerm",
+        "WarpTerminal": "Warp",
+        "WezTerm": "WezTerm",
+    }.get(value, value)
+
+
+def capture_main(output: Path, delay: float = 0.0) -> Path:
+    if not screen_recording_allowed():
+        # Unlike GUI screenshot tools, /usr/sbin/screencapture can fail silently
+        # and return wallpaper. Calling the consent API makes the first-run
+        # requirement visible. A prior denial will not produce a second prompt.
+        request_screen_recording_access()
+        terminal = _terminal_name()
+        raise AutomationAbort(
+            "macOS Screen Recording permission is missing. A denied capture shows "
+            "the wallpaper but hides Minecraft windows. Open System Settings > "
+            "Privacy & Security > Screen & System Audio Recording, enable "
+            f"{terminal}, then fully quit and reopen {terminal} before retrying. "
+            "A consent prompt was requested; macOS may suppress it after a prior denial."
+        )
+    if delay > 0:
+        print(
+            f"Capturing in {delay:g} seconds; make the research table visible now...",
+            flush=True,
+        )
+        time.sleep(delay)
     output.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["screencapture", "-x", "-m", str(output)], check=True)
     return output
@@ -334,4 +406,3 @@ class LiveRunner:
             else:
                 self.move_final_to_output(current_image, current_analysis, output_slot)
         return total
-
