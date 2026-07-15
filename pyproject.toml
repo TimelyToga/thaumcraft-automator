@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling==1.28.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "thaumcraft-automator"
+version = "0.1.0"
+description = "Fail-closed GTNH Thaumcraft Research Tweaks solver and automator"
+readme = "README.md"
+requires-python = ">=3.12,<3.15"
+license = { text = "MIT" }
+dependencies = [
+  "numpy==2.5.1",
+  "onnx==1.22.0",
+  "onnxruntime==1.27.0",
+  "opencv-python-headless==4.13.0.92",
+  "Pillow==12.3.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.0.2"]
+
+[project.scripts]
+thaum-auto = "thaumcraft_automator.cli:main"
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/thaumcraft_automator"]
+

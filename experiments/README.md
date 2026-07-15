@@ -1,0 +1,48 @@
+# Experiments
+
+Experiments are reproducible through `thaum-auto replay screenshots`. Generated
+overlays and JSON are ignored under `artifacts/`; the input screenshots remain
+versioned as regression fixtures.
+
+## 2026-07-14: automatic GUI localization
+
+Matching the full table or parchment interior was fragile because NEI and the
+research itself change. Matching only the static rim of the parchment texture
+from the installed jar found every supplied table without manual alignment.
+
+Observed correct locations include:
+
+| Fixture family | GUI scale | Result |
+|---|---:|---|
+| `research2`–`research5` full window | 3 | exact table origin, confidence about 0.9975 |
+| `research5_sm`, `research5_xs` | 3 | exact resized-window origin, confidence about 0.9975 |
+| `research5_guiscale2` | 2 | correct scale and origin |
+| `research5_guiscale4` | 4 | correct scale and origin |
+
+## 2026-07-14: detector cropping
+
+The inventory model recognized almost nothing when the 342×219 table was fed
+as a single wide image. Cropping each exact GTNH 4×12 aspect panel yielded 58
+trusted unique aspects on every supplied screenshot, generally at 0.97–0.99
+confidence, plus usable digit OCR. Uncertain duplicate cells are excluded.
+
+The field detector consistently identified the roots. The same `research5`
+note at three window sizes and GUI scales 2/3/4 always produced
+`arbor`, `instrumentum`, and `praecantatio`.
+
+## Replay acceptance criteria
+
+- parchment confidence at least 0.985 (fixtures exceed 0.997)
+- at least two field roots and eight detected field cells
+- at least 25 trusted palette aspects (fixtures produce 58)
+- every planned connector is a detected available aspect
+- all roots connected under the aspect relationship graph
+- no fixture takes more than 20 placements
+
+Run the suite with the downloaded model directory:
+
+```bash
+THAUM_AUTO_TEST_MODELS="$HOME/.cache/thaumcraft-automator/models/v1.2.1" \
+  uv run pytest
+```
+

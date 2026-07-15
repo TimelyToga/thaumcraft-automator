@@ -1,0 +1,109 @@
+# Thaumcraft Automator
+
+A scale-aware, fail-closed research solver for **GT New Horizons 2.9.x**,
+Thaumcraft 4.2.3.5, and Thaumcraft Research Tweaks 1.4.0 on macOS.
+
+It automatically finds the table, reads the research field and both aspect
+panels, constructs a valid aspect/spatial path, and can place it using Research
+Tweaks' left-drag + right-click controls. There are no manually aligned screen
+coordinates. GUI scale 3 is the live-execution target; scales 2 and 4 are
+recognized and covered by offline replay.
+
+## Safe first run
+
+Python 3.12 and [`uv`](https://docs.astral.sh/uv/) are recommended:
+
+```bash
+uv sync --locked --all-extras --python 3.12
+uv run thaum-auto setup
+uv run thaum-auto replay screenshots --artifacts artifacts/replay
+```
+
+`setup` discovers the GTNH Prism instance and downloads two models from the
+pinned upstream commit. Each file must match its committed SHA-256 and pass an
+ONNX graph allowlist before ONNX Runtime can open it. Models are cached outside
+the repository; this project does not redistribute the unlicensed upstream
+files.
+
+To inspect a fresh in-game note without sending input:
+
+```bash
+uv run thaum-auto run
+```
+
+This writes `artifacts/live/preview-overlay.png` and `preview.json`. Confirm the
+roots, numbered magenta placements, and aspect names before enabling input.
+
+## Inventory setup and batch mode
+
+Thaumcraft Research Tweaks has two distinct scribing-tool requirements:
+
+1. Creating/unlocking notes needs paper and a scribing tool.
+2. Solving notes needs a research note and a scribing tool in the table.
+
+This program starts at step 2. Keeping one tool for note creation and another
+in the research table is the least annoying arrangement.
+
+Before batch execution:
+
+1. Put the first research note in the table and leave a working scribing tool
+   in its table slot.
+2. Put every additional **pending research note** in the top two rows of the
+   player inventory, left-to-right. Do not put unrelated items there.
+3. Leave at least one empty slot in the bottom player-inventory row.
+4. Open the research table at GUI scale 3.
+5. Keep the game fully visible on the main display.
+
+Then run:
+
+```bash
+uv run thaum-auto run --execute
+```
+
+The program first performs another dry analysis, pauses for three seconds, and
+then solves the current note plus every note-like item in the two input rows.
+A three-click swap stores each completed note in the source slot and loads the
+next one. The final completed note goes to the empty bottom-row slot. Use
+`--max-notes N` to cap a batch or `--current-only` to leave the completed current
+note in the table.
+
+Move the mouse to any screen corner to request an emergency stop between input
+events. Moving the mouse away from the program's expected position also aborts.
+macOS will require Accessibility permission for the terminal or Codex process;
+screen capture may require Screen Recording permission.
+
+### Important completion boundary
+
+The batch **solves/completes** the research notes but leaves them in inventory.
+Right-click the completed notes afterward to learn them. Automatically learning
+would require closing the table, taking over hotbar contents, and reopening a
+GUI that can no longer be localized from the table texture; this version
+deliberately does not guess through that unsafe transition.
+
+## Commands
+
+```text
+thaum-auto setup                  download/hash/validate models
+thaum-auto analyze IMAGE         print detected GUI, roots, cells, palette
+thaum-auto plan IMAGE            print a solution; optionally --overlay FILE
+thaum-auto replay DIRECTORY      solve all PNG fixtures with overlays/report
+thaum-auto run                    capture and preview; no input by default
+thaum-auto run --execute          guarded batch execution
+```
+
+If auto-discovery selects the wrong retained Prism instance, add
+`--instance '/path/to/instance/.minecraft'` after the subcommand.
+
+## Tested target
+
+- GTNH `2.9.0-beta-2` instance
+- `Thaumcraft-1.7.10-4.2.3.5.jar`
+- `ThaumcraftResearchTweaks-1.4.0.jar`
+- macOS, windowed Minecraft
+- GUI scales 2, 3, and 4; scale 3 receives the strictest live support
+- eight supplied screenshots across 1155×1034, 2116×1210, and 3552×1527
+
+See [SECURITY_AUDIT.md](SECURITY_AUDIT.md), [docs/DESIGN.md](docs/DESIGN.md),
+and [experiments/README.md](experiments/README.md) for the upstream review,
+architecture, evidence, and remaining live-validation checklist.
+
