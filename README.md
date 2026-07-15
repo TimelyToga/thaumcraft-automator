@@ -46,8 +46,9 @@ Every `run` also creates a unique directory under `artifacts/runs/` containing:
 - append-only `events.jsonl` with timestamps for every measured phase
 - `summary.json` and a human-readable `timings.txt`
 - the raw initial capture and analysis, even if inference or solving fails;
-  successful previews also retain the overlay and plan JSON
-- every guarded execution screenshot under `captures/`
+  successful previews also retain the overlay and plan JSON; separate
+  `attempt-NNN` directories preserve every fresh-state retry
+- every guarded execution screenshot under per-attempt `captures/` directories
 
 The log separates screen capture, model inference, solving, native mouse-helper
 calls, intentional safety/settle delays, note swaps, retries, and totals. Each
@@ -92,6 +93,15 @@ next one. The final completed note goes to the empty bottom-row slot. Use
 `--max-notes N` to cap a batch or `--current-only` to leave the completed current
 note in the table.
 
+By default, live runs are optimistic about transient perception failures. If
+GUI localization, field/palette detection, path generation, or post-click
+verification fails in one frame, the program makes up to three bounded
+fresh-state retries. Each retry takes a new screenshot and replans the current
+table exactly as a manual rerun would; it never blindly repeats the failed
+click. Mouse movement, an emergency-stop corner, missing permissions, invalid
+inventory contents, and GUI movement remain immediate hard stops. Add
+`--non-optimistic` to restore strict fail-on-first-error behavior.
+
 Move the mouse to any screen corner to request an emergency stop between input
 events. Moving the mouse away from the program's expected position also aborts.
 For `--execute`, macOS also requires **Privacy & Security → Accessibility**
@@ -116,6 +126,7 @@ thaum-auto plan IMAGE            print a solution; optionally --overlay FILE
 thaum-auto replay DIRECTORY      solve all PNG fixtures with overlays/report
 thaum-auto run                    capture and preview; no input by default
 thaum-auto run --execute          guarded batch execution
+thaum-auto run --execute --non-optimistic  disable fresh-state recovery
 ```
 
 If auto-discovery selects the wrong retained Prism instance, add

@@ -10,10 +10,32 @@ from pathlib import Path
 from PIL import Image
 
 from .models import default_model_dir, install_models
-from .runtime import AutomationAbort, LiveRunner, capture_main, classify_input_notes
+from .runtime import (
+    AutomationAbort,
+    LiveRunner,
+    RecoverableAutomationAbort,
+    capture_main,
+    classify_input_notes,
+)
 from .solver import SolverError, solve
 from .telemetry import RunLog, logged_sleep
 from .vision import VisionError, analyze_image, discover_minecraft, draw_overlay
+
+
+OPTIMISTIC_RETRIES = 3
+OPTIMISTIC_RETRY_DELAY = 1.0
+
+_RETRYABLE_VISION_ERRORS = (
+    "research table not found confidently",
+    "matched parchment does not contain a complete GTNH research GUI",
+    "field detector found only",
+    "palette detector trusted only",
+)
+_RETRYABLE_SOLVER_ERRORS = (
+    "a research note needs at least two detected roots",
+    "no valid spatial/aspect bridge connects the detected roots",
+    "candidate path exceeds conservatively detected aspect counts",
+)
 
 
 def _path(value: str) -> Path:
@@ -72,6 +94,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="seconds to focus Minecraft before the initial screenshot",
     )
     run.add_argument("--allow-other-scale", action="store_true")
+    run.add_argument(
+        "--non-optimistic",
+        dest="optimistic",
+        action="store_false",
+        help=(
+            "fail immediately instead of recapturing and replanning after a "
+            "transient perception/verification failure"
+        ),
+    )
+    run.set_defaults(optimistic=True)
     run.add_argument("--artifacts", type=_path, default=Path("artifacts/live"))
     run.add_argument(
         "--run-log-root",
@@ -153,7 +185,7 @@ def command_replay(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
-def _command_run(args: argparse.Namespace, log: RunLog) -> int:
+def _command_run(args: argparse.Namespace, log: RunLog, attempt: int = 1) -> int:
     print("Finding the GTNH instance...", flush=True)
     with log.measure("instance.discovery"):
         minecraft = discover_minecraft(args.instance)
@@ -170,10 +202,14 @@ def _command_run(args: argparse.Namespace, log: RunLog) -> int:
     # Preserve the raw input before either model inference or solving. A failed
     # analysis/solve is exactly when this screenshot is most valuable, and the
     # shared live preview will be overwritten by the next attempt.
-    initial = log.directory / "initial"
+    initial = log.directory / "initial" / f"attempt-{attempt:03d}"
     initial.mkdir(parents=True, exist_ok=True)
     shutil.copy2(capture, initial / "preview.png")
-    log.event("initial_capture.saved", path=initial / "preview.png")
+    log.event(
+        "initial_capture.saved",
+        attempt=attempt,
+        path=initial / "preview.png",
+    )
     print("Analyzing the captured research table...", flush=True)
     with log.measure("vision.full_analysis", purpose="preview"):
         analysis = analyze_image(capture, minecraft, args.model_dir)
@@ -231,7 +267,7 @@ def _command_run(args: argparse.Namespace, log: RunLog) -> int:
         minecraft, args.model_dir, Path(".cache/live"), args.delay,
         args.allow_other_scale,
         log=log,
-        capture_dir=log.directory / "captures",
+        capture_dir=log.directory / "captures" / f"attempt-{attempt:03d}",
     )
     if args.current_only:
         print(
@@ -260,9 +296,29 @@ def _command_run(args: argparse.Namespace, log: RunLog) -> int:
         )
         print("current note completed and left in the table")
     else:
-        count = runner.execute_batch(args.max_notes)
-        print(f"completed {count} notes; completed notes remain in inventory")
+        completed_before = sum(
+            event["event"] == "note.completed" for event in log.events
+        )
+        remaining_limit = max(1, args.max_notes - completed_before)
+        runner.execute_batch(remaining_limit)
+        completed_total = sum(
+            event["event"] == "note.completed" for event in log.events
+        )
+        print(
+            f"completed {completed_total} notes; completed notes remain in inventory"
+        )
     return 0
+
+
+def _is_optimistic_retryable(error: Exception) -> bool:
+    if isinstance(error, RecoverableAutomationAbort):
+        return True
+    message = str(error)
+    if isinstance(error, VisionError):
+        return any(fragment in message for fragment in _RETRYABLE_VISION_ERRORS)
+    if isinstance(error, SolverError):
+        return any(fragment in message for fragment in _RETRYABLE_SOLVER_ERRORS)
+    return False
 
 
 def command_run(args: argparse.Namespace) -> int:
@@ -275,6 +331,8 @@ def command_run(args: argparse.Namespace) -> int:
             "mouse_delay_seconds": args.delay,
             "initial_capture_delay_seconds": args.capture_delay,
             "allow_other_scale": args.allow_other_scale,
+            "optimistic": args.optimistic,
+            "optimistic_retries": OPTIMISTIC_RETRIES if args.optimistic else 0,
             "artifacts": args.artifacts,
             "model_dir": args.model_dir,
             "instance": args.instance,
@@ -282,7 +340,55 @@ def command_run(args: argparse.Namespace) -> int:
     )
     print(f"run log: {log.directory}", flush=True)
     try:
-        result = _command_run(args, log)
+        maximum_attempts = 1 + (OPTIMISTIC_RETRIES if args.optimistic else 0)
+        for attempt in range(1, maximum_attempts + 1):
+            log.event(
+                "run.attempt.started",
+                attempt=attempt,
+                maximum_attempts=maximum_attempts,
+            )
+            try:
+                result = _command_run(args, log, attempt)
+            except Exception as error:
+                retryable = _is_optimistic_retryable(error)
+                log.event(
+                    "run.attempt.failed",
+                    attempt=attempt,
+                    error=str(error),
+                    error_type=type(error).__name__,
+                    retryable=retryable,
+                )
+                if not retryable or attempt >= maximum_attempts:
+                    if retryable and args.optimistic:
+                        print(
+                            f"optimistic recovery exhausted after {attempt} attempts",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    raise
+                next_attempt = attempt + 1
+                print(
+                    "recoverable perception/verification failure: "
+                    f"{error}\n"
+                    "Recapturing the current table and replanning from its actual "
+                    f"state (optimistic attempt {next_attempt}/{maximum_attempts})...",
+                    flush=True,
+                )
+                log.event(
+                    "optimistic.retry_scheduled",
+                    failed_attempt=attempt,
+                    next_attempt=next_attempt,
+                    reason=str(error),
+                )
+                logged_sleep(
+                    log,
+                    "delay.optimistic_retry",
+                    OPTIMISTIC_RETRY_DELAY,
+                    failed_attempt=attempt,
+                )
+                continue
+            log.event("run.attempt.completed", attempt=attempt)
+            break
     except Exception as error:
         log.finish(
             "failed",

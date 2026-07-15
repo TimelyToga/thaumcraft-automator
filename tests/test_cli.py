@@ -4,6 +4,7 @@ from pathlib import Path
 from PIL import Image
 
 from thaumcraft_automator import cli
+from thaumcraft_automator.runtime import AutomationAbort, RecoverableAutomationAbort
 from thaumcraft_automator.types import (
     Analysis,
     Cell,
@@ -57,4 +58,85 @@ def test_dry_run_writes_durable_log_and_initial_artifacts(
     assert summary["metadata"]["execute"] is False
     assert (run / "events.jsonl").is_file()
     assert (run / "timings.txt").is_file()
-    assert (run / "initial" / "preview-overlay.png").is_file()
+    assert (run / "initial" / "attempt-001" / "preview-overlay.png").is_file()
+
+
+def test_run_retries_recoverable_failure_from_fresh_state(
+    monkeypatch, tmp_path: Path
+) -> None:
+    runs = tmp_path / "runs"
+    attempts: list[int] = []
+    sleeps: list[float] = []
+
+    def flaky(args, log, attempt: int) -> int:
+        attempts.append(attempt)
+        if attempt < 3:
+            raise RecoverableAutomationAbort("transient placement verification")
+        return 0
+
+    monkeypatch.setattr(cli, "_command_run", flaky)
+    monkeypatch.setattr(
+        cli,
+        "logged_sleep",
+        lambda log, category, seconds, **fields: sleeps.append(seconds),
+    )
+
+    result = cli.main(["run", "--run-log-root", str(runs)])
+
+    assert result == 0
+    assert attempts == [1, 2, 3]
+    assert sleeps == [cli.OPTIMISTIC_RETRY_DELAY] * 2
+    summary = json.loads((next(runs.iterdir()) / "summary.json").read_text())
+    assert summary["status"] == "completed"
+    assert summary["attempts"] == 3
+    assert summary["optimistic_retries"] == 2
+
+
+def test_non_optimistic_disables_fresh_state_retry(
+    monkeypatch, tmp_path: Path
+) -> None:
+    attempts: list[int] = []
+
+    def fail(args, log, attempt: int) -> int:
+        attempts.append(attempt)
+        raise RecoverableAutomationAbort("transient placement verification")
+
+    monkeypatch.setattr(cli, "_command_run", fail)
+
+    result = cli.main([
+        "run",
+        "--non-optimistic",
+        "--run-log-root", str(tmp_path / "runs"),
+    ])
+
+    assert result == 2
+    assert attempts == [1]
+
+
+def test_optimistic_mode_never_retries_user_abort(
+    monkeypatch, tmp_path: Path
+) -> None:
+    attempts: list[int] = []
+
+    def fail(args, log, attempt: int) -> int:
+        attempts.append(attempt)
+        raise AutomationAbort("mouse was moved by the user; automation stopped")
+
+    monkeypatch.setattr(cli, "_command_run", fail)
+
+    result = cli.main(["run", "--run-log-root", str(tmp_path / "runs")])
+
+    assert result == 2
+    assert attempts == [1]
+
+
+def test_only_transient_vision_and_solver_errors_are_optimistic() -> None:
+    assert cli._is_optimistic_retryable(
+        cli.VisionError("research table not found confidently")
+    )
+    assert cli._is_optimistic_retryable(
+        cli.SolverError("no valid spatial/aspect bridge connects the detected roots")
+    )
+    assert not cli._is_optimistic_retryable(
+        cli.VisionError("expected exactly one Thaumcraft jar")
+    )

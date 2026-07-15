@@ -22,6 +22,10 @@ class AutomationAbort(RuntimeError):
     pass
 
 
+class RecoverableAutomationAbort(AutomationAbort):
+    """A fail-closed stop that is safe to retry from a fresh screenshot."""
+
+
 @dataclass(frozen=True)
 class ScreenGeometry:
     x: float
@@ -548,7 +552,7 @@ class LiveRunner:
                                 time.perf_counter() - run_started, 6
                             ),
                         )
-                    raise AutomationAbort(
+                    raise RecoverableAutomationAbort(
                         f"post-click verification failed after {attempt} captures "
                         f"at {placement.cell}: expected {placement.aspect}, "
                         f"saw {observed}"

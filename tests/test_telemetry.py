@@ -12,6 +12,9 @@ def test_run_log_is_append_only_and_writes_human_summary(tmp_path: Path) -> None
         pass
     log.event("placement_run.verified", aspect="ordo", placements=2)
     log.event("note.completed", note=1, placements=2)
+    log.event("run.attempt.started", attempt=1)
+    log.event("optimistic.retry_scheduled", failed_attempt=1, next_attempt=2)
+    log.event("run.attempt.started", attempt=2)
 
     summary = log.finish("completed", requested_notes=1)
 
@@ -21,6 +24,8 @@ def test_run_log_is_append_only_and_writes_human_summary(tmp_path: Path) -> None
     assert events[-1]["event"] == "run.finished"
     assert summary["notes_completed"] == 1
     assert summary["placements_verified"] == 2
+    assert summary["attempts"] == 2
+    assert summary["optimistic_retries"] == 1
     assert summary["timings"]["vision.full_analysis"]["count"] == 1
     assert "Notes completed: 1" in log.text_path.read_text()
 

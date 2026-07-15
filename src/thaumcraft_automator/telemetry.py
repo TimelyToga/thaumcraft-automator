@@ -119,6 +119,13 @@ class RunLog:
                 if event["event"] == "placement_run.verified"
             ),
             "captures": len(self.timings.get("capture.screencapture", [])),
+            "attempts": sum(
+                event["event"] == "run.attempt.started" for event in self.events
+            ),
+            "optimistic_retries": sum(
+                event["event"] == "optimistic.retry_scheduled"
+                for event in self.events
+            ),
             "timings": {
                 category: {
                     "count": len(values),
@@ -145,6 +152,8 @@ class RunLog:
             f"Notes completed: {summary['notes_completed']}",
             f"Placements verified: {summary['placements_verified']}",
             f"Screenshots: {summary['captures']}",
+            f"Fresh-state attempts: {summary['attempts']}",
+            f"Optimistic retries: {summary['optimistic_retries']}",
             f"Artifacts: {summary['artifact_bytes'] / (1024 * 1024):.1f} MiB",
             "",
             "Timing category                         count    total s     mean s      max s",
