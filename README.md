@@ -76,8 +76,10 @@ note in the table.
 
 Move the mouse to any screen corner to request an emergency stop between input
 events. Moving the mouse away from the program's expected position also aborts.
-macOS will require Accessibility permission for the terminal or Codex process;
-screen capture may require Screen Recording permission.
+For `--execute`, macOS also requires **Privacy & Security → Accessibility**
+permission for the locally compiled `.cache/live/mousectl` helper (or the
+terminal, if that is what macOS lists). The program requests the standard
+consent prompt and sends no input until the helper reports that it is trusted.
 
 ### Important completion boundary
 
@@ -108,7 +110,7 @@ If auto-discovery selects the wrong retained Prism instance, add
 - `ThaumcraftResearchTweaks-1.4.0.jar`
 - macOS, windowed Minecraft
 - GUI scales 2, 3, and 4; scale 3 receives the strictest live support
-- ten supplied screenshots across 1040×859, 1155×1034, 2116×1210,
+- eleven supplied/live screenshots across 1040×859, 1155×1034, 2116×1210,
   3440×1440, and 3552×1527
 
 See [docs/DESIGN.md](docs/DESIGN.md) and

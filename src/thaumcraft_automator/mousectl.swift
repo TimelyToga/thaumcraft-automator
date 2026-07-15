@@ -25,7 +25,7 @@ func post(_ type: CGEventType, _ button: CGMouseButton, _ point: CGPoint) {
 }
 
 guard CommandLine.arguments.count >= 2 else {
-    fputs("usage: mousectl trusted|recording|screen|position|move|drag|down|up|click|right [x y]\n", stderr)
+    fputs("usage: mousectl trusted|request-trusted|recording|screen|position|move|drag|down|up|click|right [x y]\n", stderr)
     exit(64)
 }
 
@@ -33,6 +33,10 @@ let command = CommandLine.arguments[1]
 switch command {
 case "trusted":
     print(AXIsProcessTrusted() ? "yes" : "no")
+case "request-trusted":
+    let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+    let options = [promptKey: true] as CFDictionary
+    print(AXIsProcessTrustedWithOptions(options) ? "yes" : "no")
 case "recording":
     print(CGPreflightScreenCaptureAccess() ? "yes" : "no")
 case "screen":

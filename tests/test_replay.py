@@ -54,3 +54,16 @@ def test_research5_roots_are_stable_across_resizing_and_gui_scales() -> None:
     assert root_sets
     assert all(roots == {"arbor", "instrumentum", "praecantatio"} for roots in root_sets)
 
+
+def test_live_placed_telum_is_available_to_post_click_verification() -> None:
+    if not MODEL_DIR.is_dir():
+        pytest.skip("set THAUM_AUTO_TEST_MODELS to the verified model directory")
+    screenshot = SCREENSHOTS / "live-telum-placed.png"
+    if not screenshot.is_file():
+        pytest.skip("live telum regression fixture is not present")
+    from thaumcraft_automator.types import Cell
+
+    analysis = analyze_image(screenshot, discover_minecraft(), MODEL_DIR)
+    placed = analysis.hexes[Cell(-1, 1)]
+    assert placed.kind == "telum"
+    assert placed.confidence >= 0.70

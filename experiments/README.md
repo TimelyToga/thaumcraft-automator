@@ -40,6 +40,16 @@ note at three window sizes and GUI scales 2/3/4 always produced
 - all roots connected under the aspect relationship graph
 - no fixture takes more than 20 placements
 
+## 2026-07-14: first guarded live placement
+
+The first live CoreGraphics action correctly dragged `telum` from its palette
+cell and right-clicked axial hex `(-1,1)`. Its palette count decreased and the
+icon appeared in the intended cell. Post-click verification initially stopped
+because the field model scored this smaller non-root icon at `0.716`, just below
+the original `0.72` intake threshold. The field threshold is now `0.65`; exact
+grid snapping plus the separate `0.70` execution-verification threshold remain
+in force. `live-telum-placed.png` preserves the event as a regression fixture.
+
 Run the suite with the downloaded model directory:
 
 ```bash

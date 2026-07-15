@@ -51,9 +51,14 @@ class MouseController:
                 check=True,
             )
         if self._call("trusted") != "yes":
+            # AXIsProcessTrustedWithOptions asks macOS to present the standard
+            # Accessibility consent UI without blocking on a response.
+            self._call("request-trusted")
             raise AutomationAbort(
-                "Accessibility permission is not granted to this terminal/Codex process; "
-                "no input was sent"
+                "macOS Accessibility permission is not granted to the local mouse "
+                f"helper at {self.binary}. No input was sent. A consent prompt was "
+                "requested; in System Settings > Privacy & Security > Accessibility, "
+                "enable mousectl (or your terminal if that is what macOS lists), then retry."
             )
         values = self._call("screen").split()
         self.screen = ScreenGeometry(
@@ -149,22 +154,6 @@ def screen_recording_allowed() -> bool:
         return True
 
 
-def request_screen_recording_access() -> bool:
-    """Ask macOS to show its Screen Recording consent prompt."""
-    if sys_platform() != "darwin":
-        return True
-    try:
-        core_graphics = ctypes.CDLL(
-            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
-        )
-        request = core_graphics.CGRequestScreenCaptureAccess
-        request.argtypes = []
-        request.restype = ctypes.c_bool
-        return bool(request())
-    except (AttributeError, OSError):
-        return False
-
-
 def sys_platform() -> str:
     # Kept behind a function so the permission behavior is testable without
     # changing process-global sys.platform.
@@ -183,18 +172,14 @@ def _terminal_name() -> str:
 
 
 def capture_main(output: Path, delay: float = 0.0) -> Path:
+    print("Checking macOS Screen Recording permission...", flush=True)
     if not screen_recording_allowed():
-        # Unlike GUI screenshot tools, /usr/sbin/screencapture can fail silently
-        # and return wallpaper. Calling the consent API makes the first-run
-        # requirement visible. A prior denial will not produce a second prompt.
-        request_screen_recording_access()
         terminal = _terminal_name()
         raise AutomationAbort(
             "macOS Screen Recording permission is missing. A denied capture shows "
             "the wallpaper but hides Minecraft windows. Open System Settings > "
             "Privacy & Security > Screen & System Audio Recording, enable "
-            f"{terminal}, then fully quit and reopen {terminal} before retrying. "
-            "A consent prompt was requested; macOS may suppress it after a prior denial."
+            f"{terminal}, then fully quit and reopen {terminal} before retrying."
         )
     if delay > 0:
         print(
@@ -203,7 +188,14 @@ def capture_main(output: Path, delay: float = 0.0) -> Path:
         )
         time.sleep(delay)
     output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["screencapture", "-x", "-m", str(output)], check=True)
+    try:
+        subprocess.run(
+            ["screencapture", "-x", "-m", str(output)],
+            check=True,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise AutomationAbort("macOS screencapture did not finish within 15 seconds") from error
     return output
 
 

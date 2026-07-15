@@ -9,10 +9,6 @@ def test_capture_refuses_wallpaper_only_permission_state(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(runtime, "screen_recording_allowed", lambda: False)
-    requested: list[bool] = []
-    monkeypatch.setattr(
-        runtime, "request_screen_recording_access", lambda: requested.append(True) or False
-    )
     monkeypatch.setenv("TERM_PROGRAM", "Apple_Terminal")
 
     def unexpected_run(*args, **kwargs):
@@ -21,7 +17,6 @@ def test_capture_refuses_wallpaper_only_permission_state(
     monkeypatch.setattr(runtime.subprocess, "run", unexpected_run)
     with pytest.raises(runtime.AutomationAbort, match="Screen Recording.*Terminal"):
         runtime.capture_main(tmp_path / "preview.png")
-    assert requested == [True]
 
 
 def test_capture_uses_main_display_after_delay(
@@ -32,7 +27,7 @@ def test_capture_uses_main_display_after_delay(
     commands: list[list[str]] = []
     monkeypatch.setattr(runtime.time, "sleep", delays.append)
 
-    def record(command, check):
+    def record(command, check, timeout):
         commands.append(command)
 
     monkeypatch.setattr(runtime.subprocess, "run", record)
@@ -40,3 +35,16 @@ def test_capture_uses_main_display_after_delay(
     assert runtime.capture_main(output, delay=3.0) == output
     assert delays == [3.0]
     assert commands == [["screencapture", "-x", "-m", str(output)]]
+
+
+def test_capture_timeout_becomes_a_clear_abort(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(runtime, "screen_recording_allowed", lambda: True)
+
+    def timeout(command, check, timeout):
+        raise runtime.subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(runtime.subprocess, "run", timeout)
+    with pytest.raises(runtime.AutomationAbort, match="within 15 seconds"):
+        runtime.capture_main(tmp_path / "preview.png")

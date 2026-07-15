@@ -145,6 +145,7 @@ def command_replay(args: argparse.Namespace) -> int:
 
 
 def command_run(args: argparse.Namespace) -> int:
+    print("Finding the GTNH instance...", flush=True)
     minecraft = discover_minecraft(args.instance)
     args.artifacts.mkdir(parents=True, exist_ok=True)
     # Avoid leaving a stale overlay or wallpaper capture that appears to belong
@@ -152,7 +153,9 @@ def command_run(args: argparse.Namespace) -> int:
     for generated in ("preview.png", "preview-overlay.png", "preview.json"):
         (args.artifacts / generated).unlink(missing_ok=True)
     capture = capture_main(args.artifacts / "preview.png", args.capture_delay)
+    print("Analyzing the captured research table...", flush=True)
     analysis = analyze_image(capture, minecraft, args.model_dir)
+    print("Generating a research solution...", flush=True)
     plan = solve(analysis)
     draw_overlay(capture, analysis, args.artifacts / "preview-overlay.png", plan)
     with Image.open(capture) as opened:

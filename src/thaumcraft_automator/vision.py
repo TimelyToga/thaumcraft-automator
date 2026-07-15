@@ -150,7 +150,11 @@ def _detect_field(
         gui.parchment_x + PARCHMENT_SIZE * scale,
         gui.parchment_y + PARCHMENT_SIZE * scale,
     ))
-    predictions = detector.predict(crop, confidence=0.72)
+    # Newly placed (non-root) icons can render a little less prominently than
+    # root aspects. Live GTNH evidence put a correctly placed telum at 0.716,
+    # so retain a modest margin while the grid snap and per-cell winner still
+    # reject low-quality detections.
+    predictions = detector.predict(crop, confidence=0.65)
     by_cell: dict[Cell, list[Prediction]] = defaultdict(list)
     warnings: list[str] = []
     for prediction in predictions:
@@ -303,4 +307,3 @@ def draw_overlay(
                       fill="#ff9cf8", stroke_width=2, stroke_fill="black")
     output.parent.mkdir(parents=True, exist_ok=True)
     image.save(output)
-
