@@ -1,0 +1,337 @@
+from __future__ import annotations
+
+import math
+import subprocess
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from .models import default_model_dir
+from .solver import roots_connected, solve
+from .types import Analysis, Cell, Placement, ResearchPlan
+from .vision import analyze_image, discover_minecraft, locate_gui
+
+
+class AutomationAbort(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ScreenGeometry:
+    x: float
+    y: float
+    width: float
+    height: float
+    pixels_wide: int
+    pixels_high: int
+
+    def to_points(self, x: float, y: float, image_size: tuple[int, int]) -> tuple[float, float]:
+        return (
+            self.x + x * self.width / image_size[0],
+            self.y + y * self.height / image_size[1],
+        )
+
+
+class MouseController:
+    def __init__(self, cache: Path, delay: float = 0.14):
+        self.delay = delay
+        self.binary = cache / "mousectl"
+        source = Path(__file__).with_name("mousectl.swift")
+        if not self.binary.exists() or self.binary.stat().st_mtime < source.stat().st_mtime:
+            self.binary.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["xcrun", "swiftc", str(source), "-o", str(self.binary),
+                 "-framework", "ApplicationServices"],
+                check=True,
+            )
+        if self._call("trusted") != "yes":
+            raise AutomationAbort(
+                "Accessibility permission is not granted to this terminal/Codex process; "
+                "no input was sent"
+            )
+        values = self._call("screen").split()
+        self.screen = ScreenGeometry(
+            *(float(value) for value in values[:4]),
+            *(int(value) for value in values[4:]),
+        )
+        self.expected: tuple[float, float] | None = None
+        self.left_down = False
+
+    def _call(self, *arguments: object) -> str:
+        result = subprocess.run(
+            [str(self.binary), *(str(argument) for argument in arguments)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    def position(self) -> tuple[float, float]:
+        x, y = self._call("position").split()
+        return float(x), float(y)
+
+    def guard(self, expected: bool = True) -> None:
+        current = self.position()
+        screen = self.screen
+        near_corner = (
+            (current[0] - screen.x < 12 or screen.x + screen.width - current[0] < 12)
+            and (current[1] - screen.y < 12 or screen.y + screen.height - current[1] < 12)
+        )
+        if near_corner:
+            raise AutomationAbort("mouse reached an emergency-stop corner")
+        if expected and self.expected is not None and math.dist(current, self.expected) > 10:
+            raise AutomationAbort("mouse was moved by the user; automation stopped")
+
+    def move(self, point: tuple[float, float]) -> None:
+        self.guard(expected=self.expected is not None)
+        self._call("drag" if self.left_down else "move", *point)
+        self.expected = point
+        time.sleep(self.delay)
+
+    def down(self) -> None:
+        if self.expected is None:
+            raise AutomationAbort("cannot press at an unknown mouse position")
+        self.guard()
+        self._call("down", *self.expected)
+        self.left_down = True
+        time.sleep(self.delay)
+
+    def up(self) -> None:
+        point = self.position() if self.expected is None else self.expected
+        self._call("up", *point)
+        self.left_down = False
+        self.expected = point
+        time.sleep(self.delay)
+
+    def right(self) -> None:
+        if self.expected is None or not self.left_down:
+            raise AutomationAbort("right-click placement requires an active left drag")
+        self.guard()
+        self._call("right", *self.expected)
+        time.sleep(self.delay)
+
+    def click(self, point: tuple[float, float]) -> None:
+        self.move(point)
+        self.guard()
+        self._call("click", *point)
+        self.expected = point
+        time.sleep(self.delay)
+
+    def emergency_release(self) -> None:
+        if self.left_down:
+            try:
+                self.up()
+            except Exception:
+                pass
+
+
+def capture_main(output: Path) -> Path:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["screencapture", "-x", "-m", str(output)], check=True)
+    return output
+
+
+def inventory_slot_center(analysis: Analysis, slot: int) -> tuple[float, float]:
+    if not 0 <= slot < 27:
+        raise ValueError(f"main inventory slot must be 0..26, got {slot}")
+    row, column = divmod(slot, 9)
+    scale = analysis.gui.scale
+    return (
+        analysis.gui.x + (99 + 18 * column) * scale,
+        analysis.gui.y + (206 + 18 * row) * scale,
+    )
+
+
+def note_slot_center(analysis: Analysis) -> tuple[float, float]:
+    scale = analysis.gui.scale
+    return analysis.gui.x + 243 * scale, analysis.gui.y + 18 * scale
+
+
+def _slot_pixels(image: Image.Image, analysis: Analysis, slot: int) -> np.ndarray:
+    x, y = inventory_slot_center(analysis, slot)
+    radius = 6 * analysis.gui.scale
+    pixels = np.asarray(image.convert("RGB"))
+    return pixels[int(y - radius):int(y + radius), int(x - radius):int(x + radius)]
+
+
+def slot_metrics(image: Image.Image, analysis: Analysis, slot: int) -> tuple[bool, float]:
+    pixels = _slot_pixels(image, analysis, slot).astype(np.float32)
+    chroma = float((pixels.max(axis=2) - pixels.min(axis=2)).mean())
+    spatial = float(np.std(pixels, axis=(0, 1)).mean())
+    occupied = chroma > 5.0 or spatial > 12.0
+    red, green, blue = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]
+    tan = float((
+        (red > 110) & (green > 60) & (red > green * 1.15) & (green > blue * 1.15)
+    ).mean())
+    return occupied, tan
+
+
+def find_pending_notes(image: Image.Image, analysis: Analysis) -> list[int]:
+    pending: list[int] = []
+    bad: list[int] = []
+    for slot in range(18):
+        occupied, tan = slot_metrics(image, analysis, slot)
+        if occupied and tan >= 0.15:
+            pending.append(slot)
+        elif occupied:
+            bad.append(slot)
+    if bad:
+        raise AutomationAbort(
+            "batch input area contains non-note items in slots "
+            + ", ".join(map(str, bad))
+            + "; use only the top two inventory rows for pending notes"
+        )
+    return pending
+
+
+def find_output_slot(image: Image.Image, analysis: Analysis) -> int:
+    for slot in range(26, 17, -1):
+        occupied, _ = slot_metrics(image, analysis, slot)
+        if not occupied:
+            return slot
+    raise AutomationAbort("the bottom inventory row needs one empty final-output slot")
+
+
+class LiveRunner:
+    def __init__(
+        self,
+        minecraft: Path | None = None,
+        model_dir: Path | None = None,
+        cache: Path = Path(".cache/live"),
+        delay: float = 0.14,
+        allow_other_scale: bool = False,
+    ):
+        self.minecraft = discover_minecraft(minecraft)
+        self.model_dir = model_dir or default_model_dir()
+        self.cache = cache.resolve()
+        self.mouse = MouseController(self.cache, delay)
+        self.allow_other_scale = allow_other_scale
+        self.capture_number = 0
+
+    def capture(self) -> tuple[Path, Image.Image]:
+        self.capture_number += 1
+        path = capture_main(self.cache / f"capture-{self.capture_number:03d}.png")
+        return path, Image.open(path).convert("RGB")
+
+    def _point(self, pixel: tuple[float, float], image: Image.Image) -> tuple[float, float]:
+        return self.mouse.screen.to_points(*pixel, image.size)
+
+    def _check_scale(self, analysis: Analysis) -> None:
+        if analysis.gui.scale != 3 and not self.allow_other_scale:
+            raise AutomationAbort(
+                f"live execution is focused on GUI scale 3; detected {analysis.gui.scale}. "
+                "Use --allow-other-scale only after inspecting a dry-run overlay."
+            )
+
+    def _stable_gui(self, expected: Analysis) -> None:
+        _, image = self.capture()
+        current = locate_gui(
+            image, self.minecraft, scales=(expected.gui.scale,), minimum_confidence=0.985
+        )
+        if current.scale != expected.gui.scale or math.dist(
+            (current.x, current.y), (expected.gui.x, expected.gui.y)
+        ) > 3:
+            raise AutomationAbort("research GUI moved or resized during execution")
+
+    def execute_current(
+        self,
+        image: Image.Image,
+        analysis: Analysis,
+        plan: ResearchPlan,
+    ) -> None:
+        self._check_scale(analysis)
+        grouped: dict[str, list[Placement]] = defaultdict(list)
+        for placement in plan.placements:
+            grouped[placement.aspect].append(placement)
+        completed: dict[Cell, str] = {}
+        try:
+            for aspect, placements in grouped.items():
+                self._stable_gui(analysis)
+                entry = analysis.palette.get(aspect)
+                if entry is None or entry.count < len(placements):
+                    raise AutomationAbort(f"trusted palette count changed for {aspect}")
+                self.mouse.move(self._point((entry.x, entry.y), image))
+                self.mouse.down()
+                for placement in placements:
+                    target = analysis.hexes[placement.cell]
+                    self.mouse.move(self._point((target.x, target.y), image))
+                    self.mouse.right()
+                self.mouse.up()
+                time.sleep(0.35)
+
+                verify_path, verify_image = self.capture()
+                verified = analyze_image(verify_path, self.minecraft, self.model_dir)
+                for placement in placements:
+                    item = verified.hexes.get(placement.cell)
+                    if item is None or item.kind != placement.aspect or item.confidence < 0.70:
+                        raise AutomationAbort(
+                            f"post-click verification failed at {placement.cell}: "
+                            f"expected {placement.aspect}, saw {None if item is None else item.kind}"
+                        )
+                    completed[placement.cell] = placement.aspect
+            final_assignment = dict(analysis.roots) | completed
+            if not roots_connected(set(analysis.roots), final_assignment):
+                raise AutomationAbort("post-click graph verification did not connect every original root")
+        finally:
+            self.mouse.emergency_release()
+
+    def swap_completed_for_next(
+        self,
+        image: Image.Image,
+        analysis: Analysis,
+        source_slot: int,
+    ) -> None:
+        # This three-click swap stores the completed note in the source slot and
+        # places the pending note into the table without needing a spare slot.
+        table = self._point(note_slot_center(analysis), image)
+        source = self._point(inventory_slot_center(analysis, source_slot), image)
+        self.mouse.click(table)
+        self.mouse.click(source)
+        self.mouse.click(table)
+        time.sleep(0.75)
+
+    def move_final_to_output(
+        self,
+        image: Image.Image,
+        analysis: Analysis,
+        output_slot: int,
+    ) -> None:
+        self.mouse.click(self._point(note_slot_center(analysis), image))
+        self.mouse.click(self._point(inventory_slot_center(analysis, output_slot), image))
+
+    def execute_batch(self, max_notes: int = 19) -> int:
+        first_path, first_image = self.capture()
+        analysis = analyze_image(first_path, self.minecraft, self.model_dir)
+        self._check_scale(analysis)
+        sources = find_pending_notes(first_image, analysis)[:max(0, max_notes - 1)]
+        output_slot = find_output_slot(first_image, analysis)
+        total = 1 + len(sources)
+        print(
+            f"About to solve {total} note(s). Move the mouse to any screen corner "
+            "to stop between actions. Starting in 3 seconds...",
+            flush=True,
+        )
+        time.sleep(3)
+        current_image = first_image
+        current_analysis = analysis
+        for index in range(total):
+            current_plan = solve(current_analysis)
+            print(
+                f"note {index + 1}/{total}: {len(current_plan.placements)} placements",
+                flush=True,
+            )
+            self.execute_current(current_image, current_analysis, current_plan)
+            if index < len(sources):
+                self.swap_completed_for_next(
+                    current_image, current_analysis, sources[index]
+                )
+                next_path, current_image = self.capture()
+                current_analysis = analyze_image(next_path, self.minecraft, self.model_dir)
+            else:
+                self.move_final_to_output(current_image, current_analysis, output_slot)
+        return total
+

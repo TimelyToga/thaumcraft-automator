@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+from .models import default_model_dir, install_models
+from .runtime import AutomationAbort, LiveRunner, capture_main, find_pending_notes
+from .solver import SolverError, solve
+from .vision import VisionError, analyze_image, discover_minecraft, draw_overlay
+
+
+def _path(value: str) -> Path:
+    return Path(value).expanduser()
+
+
+def _context(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--instance", type=_path,
+        help="Prism instance or .minecraft directory (auto-detected by default)",
+    )
+    parser.add_argument(
+        "--model-dir", type=_path, default=default_model_dir(),
+        help="verified ONNX model cache",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="thaum-auto",
+        description="Fail-closed GTNH Thaumcraft Research Tweaks automator",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    setup = commands.add_parser("setup", help="download and verify pinned ONNX models")
+    _context(setup)
+
+    analyze = commands.add_parser("analyze", help="read a screenshot without solving")
+    _context(analyze)
+    analyze.add_argument("screenshot", type=_path)
+    analyze.add_argument("--overlay", type=_path)
+
+    plan = commands.add_parser("plan", help="analyze and solve one screenshot")
+    _context(plan)
+    plan.add_argument("screenshot", type=_path)
+    plan.add_argument("--overlay", type=_path)
+
+    replay = commands.add_parser("replay", help="solve every PNG in a fixture directory")
+    _context(replay)
+    replay.add_argument("screenshots", type=_path)
+    replay.add_argument("--artifacts", type=_path, default=Path("artifacts/replay"))
+
+    run = commands.add_parser(
+        "run", help="capture the main display; preview unless --execute is supplied"
+    )
+    _context(run)
+    run.add_argument("--execute", action="store_true", help="allow guarded mouse input")
+    run.add_argument(
+        "--current-only", action="store_true",
+        help="solve only the note already in the table (batch is the default)",
+    )
+    run.add_argument("--max-notes", type=int, default=19)
+    run.add_argument("--delay", type=float, default=0.14)
+    run.add_argument("--allow-other-scale", action="store_true")
+    run.add_argument("--artifacts", type=_path, default=Path("artifacts/live"))
+    return parser
+
+
+def _analyze(args: argparse.Namespace):
+    minecraft = discover_minecraft(args.instance)
+    return analyze_image(args.screenshot, minecraft, args.model_dir)
+
+
+def command_setup(args: argparse.Namespace) -> int:
+    minecraft = discover_minecraft(args.instance)
+    print(f"GTNH instance: {minecraft}")
+    for path in install_models(args.model_dir):
+        print(f"verified: {path}")
+    return 0
+
+
+def command_analyze(args: argparse.Namespace) -> int:
+    analysis = _analyze(args)
+    if args.overlay:
+        draw_overlay(args.screenshot, analysis, args.overlay)
+    print(json.dumps(analysis.to_dict(), indent=2))
+    return 0
+
+
+def command_plan(args: argparse.Namespace) -> int:
+    analysis = _analyze(args)
+    plan = solve(analysis)
+    if args.overlay:
+        draw_overlay(args.screenshot, analysis, args.overlay, plan)
+    print(json.dumps({"analysis": analysis.to_dict(), "plan": plan.to_dict()}, indent=2))
+    return 0
+
+
+def command_replay(args: argparse.Namespace) -> int:
+    minecraft = discover_minecraft(args.instance)
+    args.artifacts.mkdir(parents=True, exist_ok=True)
+    results = []
+    failures = 0
+    screenshots = sorted(args.screenshots.glob("*.png"))
+    if not screenshots:
+        raise VisionError(f"no PNG fixtures found under {args.screenshots}")
+    for screenshot in screenshots:
+        try:
+            analysis = analyze_image(screenshot, minecraft, args.model_dir)
+            plan = solve(analysis)
+            draw_overlay(
+                screenshot, analysis, args.artifacts / f"{screenshot.stem}-overlay.png", plan
+            )
+            result = {
+                "screenshot": screenshot.name,
+                "ok": True,
+                "scale": analysis.gui.scale,
+                "gui_confidence": analysis.gui.confidence,
+                "roots": sorted(analysis.roots.values()),
+                "trusted_palette": len(analysis.palette),
+                "placements": len(plan.placements),
+                "used": plan.used,
+                "warnings": analysis.warnings,
+            }
+            print(
+                f"PASS {screenshot.name}: scale={analysis.gui.scale}, "
+                f"roots={len(analysis.roots)}, placements={len(plan.placements)}"
+            )
+        except Exception as error:
+            failures += 1
+            result = {"screenshot": screenshot.name, "ok": False, "error": str(error)}
+            print(f"FAIL {screenshot.name}: {error}", file=sys.stderr)
+        results.append(result)
+    report = args.artifacts / "report.json"
+    report.write_text(json.dumps(results, indent=2) + "\n")
+    print(f"report: {report}")
+    return 1 if failures else 0
+
+
+def command_run(args: argparse.Namespace) -> int:
+    minecraft = discover_minecraft(args.instance)
+    args.artifacts.mkdir(parents=True, exist_ok=True)
+    capture = capture_main(args.artifacts / "preview.png")
+    analysis = analyze_image(capture, minecraft, args.model_dir)
+    plan = solve(analysis)
+    draw_overlay(capture, analysis, args.artifacts / "preview-overlay.png", plan)
+    with Image.open(capture) as opened:
+        pending = find_pending_notes(opened.convert("RGB"), analysis)
+    preview = {
+        "analysis": analysis.to_dict(),
+        "plan": plan.to_dict(),
+        "pending_note_slots": pending,
+        "batch_note_count": 1 + len(pending),
+    }
+    (args.artifacts / "preview.json").write_text(json.dumps(preview, indent=2) + "\n")
+    print(
+        f"preview: scale={analysis.gui.scale}, roots={len(analysis.roots)}, "
+        f"placements={len(plan.placements)}, pending={len(pending)}"
+    )
+    print(f"inspect {args.artifacts / 'preview-overlay.png'}")
+    if not args.execute:
+        print("dry run only; no mouse input was sent")
+        return 0
+
+    runner = LiveRunner(
+        minecraft, args.model_dir, Path(".cache/live"), args.delay,
+        args.allow_other_scale,
+    )
+    if args.current_only:
+        print(
+            "About to solve the current note. Move the mouse to any screen corner "
+            "to stop between actions. Starting in 3 seconds...",
+            flush=True,
+        )
+        import time
+        time.sleep(3)
+        runner.execute_current(Image.open(capture).convert("RGB"), analysis, plan)
+        print("current note completed and left in the table")
+    else:
+        count = runner.execute_batch(args.max_notes)
+        print(f"completed {count} notes; completed notes remain in inventory")
+    return 0
+
+
+COMMANDS = {
+    "setup": command_setup,
+    "analyze": command_analyze,
+    "plan": command_plan,
+    "replay": command_replay,
+    "run": command_run,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return COMMANDS[args.command](args)
+    except (VisionError, SolverError, AutomationAbort, FileNotFoundError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
