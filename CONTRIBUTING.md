@@ -13,6 +13,9 @@ uv run pytest
 
 The default test run does not download model weights. Model-backed replay tests
 run when the pinned models are already present in the normal cache directory.
+Set `THAUM_AUTO_TEST_MODELS` to that directory and
+`THAUM_AUTO_TEST_MINECRAFT` to a compatible `.minecraft` directory to exercise
+the complete replay suite explicitly.
 
 Before opening a pull request, run:
 
