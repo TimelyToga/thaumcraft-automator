@@ -32,6 +32,15 @@ class RecoverableAutomationAbort(AutomationAbort):
 
 
 @dataclass(frozen=True)
+class PreparedBatch:
+    image: Image.Image
+    analysis: Analysis
+    plan: ResearchPlan
+    pending_slots: tuple[int, ...]
+    completed_slots: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class ScreenGeometry:
     x: float
     y: float
@@ -111,11 +120,15 @@ class MouseController:
         if expected and self.expected is not None and math.dist(current, self.expected) > 10:
             raise AutomationAbort("mouse was moved by the user; automation stopped")
 
+    def _pause(self, action: str) -> None:
+        if self.delay > 0:
+            logged_sleep(self.log, "delay.mouse", self.delay, action=action)
+
     def move(self, point: tuple[float, float]) -> None:
         self.guard(expected=self.expected is not None)
         self._call("drag" if self.left_down else "move", *point)
         self.expected = point
-        logged_sleep(self.log, "delay.mouse", self.delay, action="move")
+        self._pause("move")
 
     def down(self) -> None:
         if self.expected is None:
@@ -123,28 +136,28 @@ class MouseController:
         self.guard()
         self._call("down", *self.expected)
         self.left_down = True
-        logged_sleep(self.log, "delay.mouse", self.delay, action="down")
+        self._pause("down")
 
     def up(self) -> None:
         point = self.position() if self.expected is None else self.expected
         self._call("up", *point)
         self.left_down = False
         self.expected = point
-        logged_sleep(self.log, "delay.mouse", self.delay, action="up")
+        self._pause("up")
 
     def right(self) -> None:
         if self.expected is None or not self.left_down:
             raise AutomationAbort("right-click placement requires an active left drag")
         self.guard()
         self._call("right", *self.expected)
-        logged_sleep(self.log, "delay.mouse", self.delay, action="right")
+        self._pause("right")
 
     def click(self, point: tuple[float, float]) -> None:
         self.move(point)
         self.guard()
         self._call("click", *point)
         self.expected = point
-        logged_sleep(self.log, "delay.mouse", self.delay, action="click")
+        self._pause("click")
 
     def emergency_release(self) -> None:
         if self.left_down:
@@ -544,6 +557,11 @@ class LiveRunner:
             self, "final_verification_only", False
         )
         try:
+            if final_verification_only:
+                # End-only verification deliberately executes one uninterrupted
+                # plan. Confirm the GUI once immediately before input, then rely
+                # on the mouse guard until the final completed-scroll check.
+                self._stable_gui(analysis)
             # Spatial validity is incremental. A later occurrence of the same
             # aspect may depend on intervening placements, so global grouping
             # can consume an aspect on a not-yet-connected cell. Consecutive
@@ -563,7 +581,8 @@ class LiveRunner:
                         palette_count_before=analysis.palette[aspect].count,
                         planned_total_for_aspect=plan.used[aspect],
                     )
-                self._stable_gui(analysis)
+                if not final_verification_only:
+                    self._stable_gui(analysis)
                 entry = analysis.palette[aspect]
                 self.mouse.move(self._point((entry.x, entry.y), image))
                 self.mouse.down()
@@ -572,12 +591,6 @@ class LiveRunner:
                     self.mouse.move(self._point((target.x, target.y), image))
                     self.mouse.right()
                 self.mouse.up()
-                # Research Tweaks draws a hover/drag overlay on the cell under
-                # the cursor. It can substantially occlude the aspect that was
-                # just placed, so park on the empty parchment margin before the
-                # verification screenshot.
-                self.mouse.move(self._point(verification_rest_point(analysis), image))
-                logged_sleep(self.log, "delay.hover_settle", 0.35, aspect=aspect)
 
                 if final_verification_only:
                     for placement in placements:
@@ -593,6 +606,13 @@ class LiveRunner:
                             ),
                         )
                     continue
+
+                # Research Tweaks draws a hover/drag overlay on the cell under
+                # the cursor. It can substantially occlude the aspect that was
+                # just placed, so park on the empty parchment margin before the
+                # verification screenshot.
+                self.mouse.move(self._point(verification_rest_point(analysis), image))
+                logged_sleep(self.log, "delay.hover_settle", 0.35, aspect=aspect)
 
                 verified: Analysis | None = None
                 mismatches: list[tuple[Placement, str]] = []
@@ -765,19 +785,39 @@ class LiveRunner:
         self.mouse.click(self._point(note_slot_center(analysis), image))
         self.mouse.click(self._point(inventory_slot_center(analysis, output_slot), image))
 
-    def execute_batch(self, max_notes: int = 19) -> int:
-        first_path, first_image = self.capture()
-        with measured(
-            self.log,
-            "vision.full_analysis",
-            purpose="batch_initial",
-        ):
-            analysis = analyze_image(first_path, self.minecraft, self.model_dir)
+    def execute_batch(
+        self,
+        max_notes: int = 19,
+        *,
+        prepared: PreparedBatch | None = None,
+        execution_delay: float = 3.0,
+    ) -> int:
+        if prepared is None:
+            first_path, first_image = self.capture()
+            with measured(
+                self.log,
+                "vision.full_analysis",
+                purpose="batch_initial",
+            ):
+                analysis = analyze_image(
+                    first_path, self.minecraft, self.model_dir
+                )
+            with measured(self.log, "inventory.classify"):
+                pending, completed = classify_input_notes(
+                    first_image, analysis
+                )
+                output_slot = find_output_slot(first_image, analysis)
+            first_plan: ResearchPlan | None = None
+        else:
+            first_image = prepared.image
+            analysis = prepared.analysis
+            pending = list(prepared.pending_slots)
+            completed = list(prepared.completed_slots)
+            first_plan = prepared.plan
+            with measured(self.log, "inventory.find_output"):
+                output_slot = find_output_slot(first_image, analysis)
         self._check_scale(analysis)
-        with measured(self.log, "inventory.classify"):
-            pending, completed = classify_input_notes(first_image, analysis)
-            sources = pending[:max(0, max_notes - 1)]
-            output_slot = find_output_slot(first_image, analysis)
+        sources = pending[:max(0, max_notes - 1)]
         total = 1 + len(sources)
         if self.log is not None:
             self.log.event(
@@ -792,19 +832,32 @@ class LiveRunner:
                     for aspect, entry in sorted(analysis.palette.items())
                 },
             )
-        print(
-            f"About to solve {total} note(s). Move the mouse to any screen corner "
-            "to stop between actions. Starting in 3 seconds...",
-            flush=True,
-        )
-        logged_sleep(self.log, "delay.execution_start", 3.0)
+        if execution_delay > 0:
+            print(
+                f"About to solve {total} note(s). Move the mouse to any screen "
+                f"corner to stop between actions. Starting in "
+                f"{execution_delay:g} seconds...",
+                flush=True,
+            )
+            logged_sleep(
+                self.log, "delay.execution_start", execution_delay
+            )
+        else:
+            print(
+                f"About to solve {total} note(s). Move the mouse to any screen "
+                "corner to stop between actions. Starting now...",
+                flush=True,
+            )
         current_image = first_image
         current_analysis = analysis
         for index in range(total):
             note_number = index + 1
             note_started = time.perf_counter()
-            with measured(self.log, "solver", note=note_number):
-                current_plan = solve(current_analysis)
+            if index == 0 and first_plan is not None:
+                current_plan = first_plan
+            else:
+                with measured(self.log, "solver", note=note_number):
+                    current_plan = solve(current_analysis)
             print(
                 f"note {note_number}/{total}: {len(current_plan.placements)} placements",
                 flush=True,

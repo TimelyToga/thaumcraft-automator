@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 
 from thaumcraft_automator.models import (
-    FIELD_CLASSES, FIELD_MODEL, INVENTORY_CLASSES, INVENTORY_MODEL, validate_model,
+    FIELD_CLASSES, FIELD_MODEL, INVENTORY_CLASSES, INVENTORY_MODEL,
+    MAX_MODEL_BYTES, install_models, validate_model,
 )
 
 
@@ -20,3 +21,30 @@ def test_model_validation_rejects_untrusted_bytes(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unexpected SHA-256"):
         validate_model(fake, FIELD_MODEL)
 
+
+def test_model_install_stops_oversized_download_while_streaming(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class OversizedResponse:
+        remaining = MAX_MODEL_BYTES + 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, size: int) -> bytes:
+            amount = min(size, self.remaining)
+            self.remaining -= amount
+            return b"x" * amount
+
+    monkeypatch.setattr(
+        "thaumcraft_automator.models.urllib.request.urlopen",
+        lambda *args, **kwargs: OversizedResponse(),
+    )
+
+    with pytest.raises(ValueError, match="oversized model download"):
+        install_models(tmp_path)
+
+    assert list(tmp_path.iterdir()) == []

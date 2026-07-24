@@ -17,6 +17,7 @@ from .types import Prediction
 
 
 PINNED_COMMIT = "edabe0a292266d66a03f60175f68b5cc9fcb64d1"
+MAX_MODEL_BYTES = 20 * 1024 * 1024
 RAW_BASE = (
     "https://raw.githubusercontent.com/SergTyapkin/"
     f"thaumcraft-auto-researcher/{PINNED_COMMIT}/models"
@@ -79,7 +80,7 @@ def validate_model(path: Path, spec: ModelSpec) -> None:
     actual = sha256(path)
     if actual != spec.sha256:
         raise ValueError(f"refusing model with unexpected SHA-256: {path} ({actual})")
-    if path.stat().st_size > 20 * 1024 * 1024:
+    if path.stat().st_size > MAX_MODEL_BYTES:
         raise ValueError(f"refusing oversized model: {path}")
 
     graph = onnx.load(path, load_external_data=False)
@@ -111,7 +112,13 @@ def install_models(model_dir: Path | None = None) -> list[Path]:
                 spec.url, headers={"User-Agent": "thaumcraft-automator/0.1"}
             )
             with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
+                downloaded = 0
                 while block := response.read(1024 * 1024):
+                    downloaded += len(block)
+                    if downloaded > MAX_MODEL_BYTES:
+                        raise ValueError(
+                            f"refusing oversized model download: {spec.filename}"
+                        )
                     output.write(block)
             if sha256(temporary) != spec.sha256:
                 raise ValueError(f"downloaded {spec.filename} failed SHA-256 verification")
@@ -214,4 +221,3 @@ class Detector:
                 float(y2 - y1),
             ))
         return results
-

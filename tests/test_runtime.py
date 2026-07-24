@@ -74,6 +74,31 @@ def test_capture_timeout_becomes_a_clear_abort(
         runtime.capture_main(tmp_path / "preview.png")
 
 
+def test_mouse_pause_skips_only_zero_delay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[tuple[str, float]] = []
+    mouse = object.__new__(runtime.MouseController)
+    mouse.delay = 0.0
+    mouse.log = None
+    monkeypatch.setattr(
+        runtime,
+        "logged_sleep",
+        lambda log, category, seconds, **fields: sleeps.append(
+            (fields["action"], seconds)
+        ),
+    )
+
+    mouse._pause("move")
+
+    assert sleeps == []
+
+    mouse.delay = 0.14
+    mouse._pause("right")
+
+    assert sleeps == [("right", 0.14)]
+
+
 def test_execute_current_parks_cursor_before_verification(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -268,6 +293,7 @@ def test_execute_current_can_defer_all_field_inference_until_note_end(
     runner._point = lambda pixel, source: pixel
     runner.capture = lambda: (tmp_path / "after.png", image)
     final_checks: list[Image.Image] = []
+    sleeps: list[tuple[str, float]] = []
     monkeypatch.setattr(runtime, "locate_gui", lambda *args, **kwargs: gui)
     monkeypatch.setattr(
         runtime,
@@ -278,12 +304,20 @@ def test_execute_current_can_defer_all_field_inference_until_note_end(
             0.65,
         ),
     )
-    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(
+        runtime,
+        "logged_sleep",
+        lambda log, category, seconds, **fields: sleeps.append(
+            (category, seconds)
+        ),
+    )
 
     runner.execute_current(image, before, plan)
 
-    assert events.count("stable") == 2
+    assert events.count("stable") == 1
     assert events.count("right") == 2
+    assert events.count("move") == 4
+    assert sleeps == []
     assert final_checks == [image]
     assert events[-1] == "release"
 
@@ -480,6 +514,83 @@ def test_note_swap_parks_cursor_before_next_analysis(
 
     assert events[-1] == ("move", runtime.verification_rest_point(analysis))
     assert [event for event, _ in events] == ["click", "click", "click", "move"]
+
+
+def test_prepared_batch_reuses_preview_without_countdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    image = Image.new("RGB", (1200, 900))
+    analysis = Analysis(
+        tmp_path / "preview.png",
+        GuiLocation(100, 200, 3, 0.999, 388, 305),
+        {},
+        {},
+    )
+    plan = ResearchPlan([], {}, 0)
+    prepared = runtime.PreparedBatch(
+        image=image,
+        analysis=analysis,
+        plan=plan,
+        pending_slots=(),
+        completed_slots=(),
+    )
+    events: list[tuple[object, ...]] = []
+    runner = object.__new__(runtime.LiveRunner)
+    runner.log = None
+    runner._check_scale = lambda value: events.append(("scale", value))
+    runner.capture = lambda: pytest.fail("prepared batch must not recapture")
+    runner.execute_current = (
+        lambda current_image, current_analysis, current_plan:
+        events.append(
+            ("execute", current_image, current_analysis, current_plan)
+        )
+    )
+    runner.move_final_to_output = (
+        lambda current_image, current_analysis, output_slot:
+        events.append(
+            ("store", current_image, current_analysis, output_slot)
+        )
+    )
+    monkeypatch.setattr(
+        runtime,
+        "analyze_image",
+        lambda *args, **kwargs: pytest.fail(
+            "prepared batch must not repeat analysis"
+        ),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "classify_input_notes",
+        lambda *args, **kwargs: pytest.fail(
+            "prepared batch must not repeat inventory classification"
+        ),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "solve",
+        lambda *args, **kwargs: pytest.fail(
+            "prepared first note must not be solved again"
+        ),
+    )
+    monkeypatch.setattr(runtime, "find_output_slot", lambda *args: 25)
+    monkeypatch.setattr(
+        runtime,
+        "logged_sleep",
+        lambda *args, **kwargs: pytest.fail(
+            "zero execution delay must not sleep"
+        ),
+    )
+
+    assert runner.execute_batch(
+        prepared=prepared,
+        execution_delay=0.0,
+    ) == 1
+
+    assert events == [
+        ("scale", analysis),
+        ("execute", image, analysis, plan),
+        ("store", image, analysis, 25),
+    ]
 
 
 def test_placement_runs_preserve_intervening_spatial_bridge() -> None:

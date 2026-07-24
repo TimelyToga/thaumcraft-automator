@@ -9,6 +9,12 @@ Tweaks' left-drag + right-click controls. There are no manually aligned screen
 coordinates. GUI scale 3 is the live-execution target; scales 2 and 4 are
 recognized and covered by offline replay.
 
+> [!WARNING]
+> Live runs capture the entire main display and retain raw screenshots plus
+> absolute local paths under `artifacts/runs/`. Keep unrelated windows and
+> notifications off that display. Review and redact run artifacts before
+> attaching them to a public issue; do not upload a raw run directory.
+
 ## Safe first run
 
 Python 3.12 and [`uv`](https://docs.astral.sh/uv/) are recommended:
@@ -109,13 +115,18 @@ note in the table.
 
 If intermediate aspect classification is unreliable for a particular note,
 add `--verify-at-end` (also accepted as `--final-verification-only`). This still
-checks that the GUI has not moved before every input run, but it executes the
-entire planned path without asking the field model to recognize each newly
-placed aspect. It then requires the Research Tweaks completed-note state before
-swapping to the next note. This trades earlier failure detection for tolerance
-of overlapped or visually confused aspect icons. The final check does not run
-the aspect detector: it verifies that the item in the research table's note
-slot changed from the tan pending parchment to the dark completed scroll.
+checks that the GUI has not moved immediately before starting a note, but it
+then executes the entire planned path without intermediate captures, cursor
+parking, settle waits, or mouse-event delay. It then requires the Research
+Tweaks completed-note state before swapping to the next note. This trades
+earlier failure detection for tolerance of overlapped or visually confused
+aspect icons and much faster execution. Pass `--delay SECONDS` explicitly if
+the zero-delay input pace needs to be slowed down. The initial three-second
+focus countdown is retained, while the preview image, analysis, solution, and
+inventory classification are reused for the first note instead of repeating
+them behind a second countdown. The final check does not run the aspect
+detector: it verifies that the item in the research table's note slot changed
+from the tan pending parchment to the dark completed scroll.
 
 By default, live runs are optimistic about transient perception failures. If
 GUI localization, field/palette detection, path generation, or post-click
@@ -172,3 +183,12 @@ If auto-discovery selects the wrong retained Prism instance, add
 See [docs/DESIGN.md](docs/DESIGN.md) and
 [experiments/README.md](experiments/README.md) for the architecture, evidence,
 and remaining live-validation checklist.
+
+## Licensing and project status
+
+Original source code and documentation are licensed under the [MIT License](LICENSE).
+Third-party data, externally downloaded model weights, and game screenshots
+have separate or unknown rights described in [NOTICE.md](NOTICE.md); the MIT
+license does not grant rights to those materials. This is an unofficial
+community project and is not affiliated with or endorsed by Mojang, Microsoft,
+Thaumcraft, or GT New Horizons.

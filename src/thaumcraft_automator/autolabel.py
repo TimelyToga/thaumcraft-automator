@@ -26,6 +26,18 @@ def _source_id(path: Path, run_directory: Path) -> str:
         return path.name
 
 
+def _capture_path(path_text: str, run_directory: Path) -> Path:
+    candidate = Path(path_text).expanduser()
+    if not candidate.is_absolute():
+        candidate = run_directory / candidate
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(run_directory.resolve()):
+        raise ValueError(
+            f"capture path escapes its run directory: {path_text}"
+        )
+    return resolved
+
+
 def build_action_dataset(
     runs_root: Path,
     output: Path,
@@ -108,7 +120,7 @@ def build_action_dataset(
                 continue
             outcome = events[outcome_index]
             capture_paths = [
-                Path(item["path"])
+                _capture_path(item["path"], run_directory)
                 for item in events[index + 1:outcome_index]
                 if item.get("event") == "capture.saved"
             ]

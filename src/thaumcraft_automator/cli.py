@@ -14,6 +14,7 @@ from .models import default_model_dir, install_models
 from .runtime import (
     AutomationAbort,
     LiveRunner,
+    PreparedBatch,
     RecoverableAutomationAbort,
     capture_main,
     classify_input_notes,
@@ -25,6 +26,7 @@ from .vision import VisionError, analyze_image, discover_minecraft, draw_overlay
 
 OPTIMISTIC_RETRIES = 3
 OPTIMISTIC_RETRY_DELAY = 1.0
+DEFAULT_MOUSE_DELAY = 0.14
 
 _RETRYABLE_VISION_ERRORS = (
     "research table not found confidently",
@@ -113,7 +115,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     run.add_argument("--max-notes", type=int, default=19)
-    run.add_argument("--delay", type=float, default=0.14)
+    run.add_argument(
+        "--delay",
+        type=float,
+        default=None,
+        help=(
+            "seconds between mouse events (default: 0.14, or 0 with "
+            "--verify-at-end)"
+        ),
+    )
     run.add_argument(
         "--capture-delay", type=float, default=3.0,
         help="seconds to focus Minecraft before the initial screenshot",
@@ -142,6 +152,17 @@ def build_parser() -> argparse.ArgumentParser:
 def _analyze(args: argparse.Namespace):
     minecraft = discover_minecraft(args.instance)
     return analyze_image(args.screenshot, minecraft, args.model_dir)
+
+
+def _mouse_delay(args: argparse.Namespace) -> float:
+    delay = (
+        args.delay
+        if args.delay is not None
+        else (0.0 if args.final_verification_only else DEFAULT_MOUSE_DELAY)
+    )
+    if delay < 0:
+        raise ValueError("--delay must be non-negative")
+    return delay
 
 
 def command_setup(args: argparse.Namespace) -> int:
@@ -301,7 +322,7 @@ def _command_run(args: argparse.Namespace, log: RunLog, attempt: int = 1) -> int
         return 0
 
     runner = LiveRunner(
-        minecraft, args.model_dir, Path(".cache/live"), args.delay,
+        minecraft, args.model_dir, Path(".cache/live"), _mouse_delay(args),
         args.allow_other_scale,
         log=log,
         capture_dir=log.directory / "captures" / f"attempt-{attempt:03d}",
@@ -314,12 +335,19 @@ def _command_run(args: argparse.Namespace, log: RunLog, attempt: int = 1) -> int
             flush=True,
         )
     if args.current_only:
-        print(
-            "About to solve the current note. Move the mouse to any screen corner "
-            "to stop between actions. Starting in 3 seconds...",
-            flush=True,
-        )
-        logged_sleep(log, "delay.execution_start", 3.0)
+        if args.final_verification_only:
+            print(
+                "About to solve the current note. Move the mouse to any screen "
+                "corner to stop between actions. Starting now...",
+                flush=True,
+            )
+        else:
+            print(
+                "About to solve the current note. Move the mouse to any screen "
+                "corner to stop between actions. Starting in 3 seconds...",
+                flush=True,
+            )
+            logged_sleep(log, "delay.execution_start", 3.0)
         note_started = time.perf_counter()
         log.event(
             "note.started",
@@ -344,7 +372,22 @@ def _command_run(args: argparse.Namespace, log: RunLog, attempt: int = 1) -> int
             event["event"] == "note.completed" for event in log.events
         )
         remaining_limit = max(1, args.max_notes - completed_before)
-        runner.execute_batch(remaining_limit)
+        if args.final_verification_only:
+            with Image.open(capture) as opened:
+                prepared = PreparedBatch(
+                    image=opened.convert("RGB"),
+                    analysis=analysis,
+                    plan=plan,
+                    pending_slots=tuple(pending),
+                    completed_slots=tuple(completed),
+                )
+            runner.execute_batch(
+                remaining_limit,
+                prepared=prepared,
+                execution_delay=0.0,
+            )
+        else:
+            runner.execute_batch(remaining_limit)
         completed_total = sum(
             event["event"] == "note.completed" for event in log.events
         )
@@ -373,7 +416,7 @@ def command_run(args: argparse.Namespace) -> int:
             "current_only": args.current_only,
             "final_verification_only": args.final_verification_only,
             "max_notes": args.max_notes,
-            "mouse_delay_seconds": args.delay,
+            "mouse_delay_seconds": _mouse_delay(args),
             "initial_capture_delay_seconds": args.capture_delay,
             "allow_other_scale": args.allow_other_scale,
             "optimistic": args.optimistic,

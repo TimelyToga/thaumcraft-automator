@@ -115,11 +115,18 @@ optimization to be based on measured bottlenecks without weakening the
 fail-closed checks.
 
 `--verify-at-end` is an explicit alternative verification policy. GUI position
-checks and mouse fail-safes remain active, but post-placement field inference is
-deferred until the complete plan has been entered. The final state must match
-Research Tweaks' completed-note presentation; otherwise the attempt remains a
-recoverable failure. The mode can therefore tolerate intermediate aspect-class
-confusion without silently declaring an unsolved note successful. Completion
-is read directly from the table's item slot: the high-tan pending parchment
-must become the dark completed scroll. GUI template localization is retained,
-but the field and palette models are not invoked for this final decision.
+is checked once immediately before a note's input sequence and mouse fail-safes
+remain active, but post-placement field inference is deferred until the
+complete plan has been entered. The uninterrupted sequence omits intermediate
+captures, cursor parking, hover-settle waits, and (unless explicitly overridden
+with `--delay`) mouse-event sleeps. It also treats the initial preview as the
+prepared first batch state, reusing its image, analysis, plan, and inventory
+classification without a second full inference or execution countdown. The
+single GUI-location preflight remains immediately before input. The final state
+must match Research Tweaks' completed-note presentation; otherwise the attempt
+remains a recoverable failure. The mode can therefore tolerate intermediate
+aspect-class confusion without silently declaring an unsolved note successful.
+Completion is read directly from the table's item slot: the high-tan pending
+parchment must become the dark completed scroll. GUI template localization is
+retained, but the field and palette models are not invoked for this final
+decision.
